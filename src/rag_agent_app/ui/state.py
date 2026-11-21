@@ -15,6 +15,11 @@ def init_app_state() -> None:
         "pending_prompt": None,
         "conversations": {},
         "active_conversation_id": None,
+        "documents": [],
+        "enable_web": False,
+        "enable_calculator": True,
+        "enable_file_reader": True,
+        "key_status": "not_set",
     }
     for key, value in defaults.items():
         if key not in st.session_state:

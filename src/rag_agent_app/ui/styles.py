@@ -98,6 +98,13 @@ def knowledge_studio_css() -> str:
         padding-left: 0.8rem;
         padding-right: 0.8rem;
       }
+      [data-testid="stHorizontalBlock"] {
+        flex-wrap: wrap;
+      }
+      [data-testid="stHorizontalBlock"] > [data-testid="stColumn"] {
+        width: 100% !important;
+        flex: 1 1 100% !important;
+      }
       .ks-topbar {
         margin-left: -0.8rem;
         margin-right: -0.8rem;

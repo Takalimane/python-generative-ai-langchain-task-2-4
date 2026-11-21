@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import os
-import tempfile
 import html
 from dataclasses import replace
 
@@ -22,19 +21,20 @@ from src.rag_agent_app.diagnostics import (
     sanitize_key,
 )
 from src.rag_agent_app.ui.styles import knowledge_studio_css
-from src.rag_agent_app.ui.state import init_app_state
+from src.rag_agent_app.ui.state import add_message, init_app_state
+from src.rag_agent_app.ui.sidebar import render_sidebar
 
 
 load_dotenv()
 install_redacting_logs()
-init_app_state()
-st.markdown(knowledge_studio_css(), unsafe_allow_html=True)
 st.set_page_config(
     page_title="Knowledge Studio",
     page_icon="◈",
     layout="wide",
-    initial_sidebar_state="expanded",
+    initial_sidebar_state="auto",
 )
+init_app_state()
+st.markdown(knowledge_studio_css(), unsafe_allow_html=True)
 
 if "messages" not in st.session_state:
     st.session_state.messages = []
@@ -274,70 +274,7 @@ st.markdown(
 )
 
 
-with st.sidebar:
-    st.markdown('<div class="workspace-title">Knowledge Studio</div>', unsafe_allow_html=True)
-    if st.button("＋  New conversation", use_container_width=True, type="primary"):
-        st.session_state.messages = []
-        st.session_state.sources = []
-        st.session_state.document_index = None
-        st.session_state.indexed_files = []
-        st.rerun()
-
-    st.markdown('<div class="side-section"></div>', unsafe_allow_html=True)
-    st.markdown('<div class="side-label">Knowledge base</div>', unsafe_allow_html=True)
-    uploaded = st.file_uploader(
-        "Upload documents",
-        type=["pdf", "txt", "md", "csv"],
-        accept_multiple_files=True,
-        label_visibility="collapsed",
-    )
-    if st.button("Build index", use_container_width=True, disabled=not uploaded):
-        try:
-            if not uploaded:
-                raise ValueError("Upload at least one document")
-            config = resolved_config()
-            required_key = config.openai_key if config.embedding_provider == "openai" else config.gemini_key
-            if not required_key:
-                raise ValueError("Add your API key in Settings before indexing")
-            index = DocumentIndex(build_embeddings(config))
-            saved_paths = []
-            names = []
-            with tempfile.TemporaryDirectory() as temp_dir:
-                for file in uploaded:
-                    path = os.path.join(temp_dir, file.name)
-                    with open(path, "wb") as handle:
-                        handle.write(file.getbuffer())
-                    saved_paths.append(path)
-                    names.append(file.name)
-                count = index.load_files(saved_paths)
-            st.session_state.document_index = index
-            st.session_state.indexed_files = names
-            st.success(f"{count} chunks indexed")
-        except Exception as exc:
-            st.error(str(exc))
-
-    if st.session_state.indexed_files:
-        for name in st.session_state.indexed_files:
-            safe_name = html.escape(name)
-            st.markdown(
-                f'<div class="document-row"><strong>▤  {safe_name}</strong><span>Indexed</span></div>',
-                unsafe_allow_html=True,
-            )
-    else:
-        st.caption("No documents indexed")
-
-    st.markdown('<div class="side-section"></div>', unsafe_allow_html=True)
-    st.markdown('<div class="side-label">Tools</div>', unsafe_allow_html=True)
-    enable_web = st.toggle("Web search", value=False)
-
-    st.markdown('<div class="side-section"></div>', unsafe_allow_html=True)
-    st.markdown('<div class="side-label">Recent</div>', unsafe_allow_html=True)
-    recent = [m["content"] for m in st.session_state.messages if m["role"] == "user"][-5:]
-    if recent:
-        for item in reversed(recent):
-            st.caption(html.escape(item[:42] + ("…" if len(item) > 42 else "")))
-    else:
-        st.caption("Your conversations will appear here")
+enable_web = render_sidebar()
 
 
 header_left, header_right = st.columns([8.2, 1.8], vertical_alignment="center")
@@ -478,7 +415,7 @@ with chat_col:
 
     if question:
         question = safe_external_text(question)
-        st.session_state.messages.append({"role": "user", "content": question})
+        add_message("user", question)
         with st.chat_message("user"):
             st.markdown(question)
 
@@ -602,7 +539,11 @@ with chat_col:
             st.markdown(answer)
 
         if request_succeeded:
-            st.session_state.messages.append({"role": "assistant", "content": answer})
+            add_message(
+                "assistant",
+                answer,
+                sources=list(st.session_state.sources),
+            )
 
 with source_col:
     st.markdown('<div class="source-panel">', unsafe_allow_html=True)
