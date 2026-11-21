@@ -93,6 +93,97 @@ def knowledge_studio_css() -> str:
       background: var(--ks-green);
       margin-right: 6px;
     }
+    .ks-answer-skeleton {
+      max-width: 760px;
+      margin: 1rem auto;
+    }
+    .ks-answer-skeleton span {
+      display: block;
+      height: 12px;
+      margin: 8px 0;
+      border-radius: 6px;
+      background: var(--ks-border);
+      animation: ks-pulse 1.2s ease-in-out infinite;
+    }
+    .ks-answer-skeleton span:nth-child(2) { width: 92%; }
+    .ks-answer-skeleton span:nth-child(3) { width: 68%; }
+    @keyframes ks-pulse {
+      0%, 100% { opacity: .45; }
+      50% { opacity: 1; }
+    }
+    .ks-tool-step {
+      border-left: 3px solid var(--ks-border);
+      padding: 7px 10px;
+      margin: 5px 0;
+      border-radius: 6px;
+      background: var(--ks-surface);
+      color: var(--ks-text);
+      font-size: .78rem;
+    }
+    .ks-tool-done { border-left-color: var(--ks-green); }
+    .ks-tool-failed { border-left-color: #d95c5c; }
+    .ks-tool-running { border-left-color: var(--ks-accent); }
+    .ks-tool-icon { margin-right: 7px; }
+    .ks-tool-meta { float: right; color: var(--ks-muted); }
+    .ks-tool-args, .ks-tool-result {
+      margin-top: 4px;
+      color: var(--ks-muted);
+      overflow-wrap: anywhere;
+    }
+    .ks-citation {
+      display: inline-block;
+      margin: 0 2px;
+      padding: 1px 5px;
+      border-radius: 9px;
+      background: var(--ks-accent-soft);
+      color: var(--ks-accent);
+      font-size: .78em;
+      font-weight: 750;
+    }
+    .ks-action-copy {
+      border: 1px solid var(--ks-border);
+      background: var(--ks-surface);
+      color: var(--ks-text);
+      border-radius: 8px;
+      padding: 6px 10px;
+      margin: 8px 4px 8px 0;
+      cursor: pointer;
+    }
+    .ks-not-found, .ks-error-card {
+      max-width: 760px;
+      border: 1px solid var(--ks-border);
+      border-radius: 12px;
+      background: var(--ks-surface);
+      padding: 14px 16px;
+      margin: 8px 0;
+      color: var(--ks-text);
+    }
+    .ks-not-found span {
+      display: block;
+      margin-top: 5px;
+      color: var(--ks-muted);
+    }
+    .ks-error-card {
+      border-left: 4px solid #d95c5c;
+    }
+    .ks-error-card > div {
+      display: flex;
+      justify-content: space-between;
+      gap: 8px;
+    }
+    .ks-error-card p { margin: 6px 0 10px; color: var(--ks-muted); }
+    .ks-error-code {
+      color: var(--ks-muted);
+      font-size: .72rem;
+      text-transform: uppercase;
+    }
+    .ks-composer-status {
+      max-width: 760px;
+      margin: 6px auto 0;
+      text-align: center;
+      color: var(--ks-muted);
+      font-size: .72rem;
+    }
     @media (max-width: 900px) {
       [data-testid="stMainBlockContainer"] {
         padding-left: 0.8rem;

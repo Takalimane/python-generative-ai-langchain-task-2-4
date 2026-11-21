@@ -16,3 +16,10 @@ def test_mobile_css_stacks_columns():
     css = knowledge_studio_css()
     assert "flex-wrap: wrap" in css
     assert "flex: 1 1 100%" in css
+
+
+def test_phase3_css_includes_streaming_and_actions():
+    css = knowledge_studio_css()
+    assert "ks-answer-skeleton" in css
+    assert "ks-citation" in css
+    assert "ks-error-card" in css

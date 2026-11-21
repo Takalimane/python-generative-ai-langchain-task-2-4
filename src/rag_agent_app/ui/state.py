@@ -20,6 +20,12 @@ def init_app_state() -> None:
         "enable_calculator": True,
         "enable_file_reader": True,
         "key_status": "not_set",
+        "is_streaming": False,
+        "last_error": None,
+        "active_sources_message_id": None,
+        "stream_stop_requested": False,
+        "regenerate_target": None,
+        "retry_target": None,
     }
     for key, value in defaults.items():
         if key not in st.session_state:
@@ -59,6 +65,7 @@ def add_message(role: str, content: str, sources=None, tool_steps=None) -> None:
         "content": content,
         "sources": sources or [],
         "tool_steps": tool_steps or [],
+        "feedback": None,
         "timestamp": datetime.now().isoformat(),
     }
     st.session_state.messages.append(message)
@@ -70,6 +77,42 @@ def add_message(role: str, content: str, sources=None, tool_steps=None) -> None:
     conversation["messages"].append(message)
     if role == "user" and conversation["title"] == "New conversation":
         conversation["title"] = auto_title(content)
+
+
+def update_message(message_id: str, **changes) -> dict | None:
+    for message in st.session_state.messages:
+        if message["id"] == message_id:
+            message.update(changes)
+            conversation = active_conversation()
+            if conversation:
+                for stored in conversation["messages"]:
+                    if stored["id"] == message_id:
+                        stored.update(changes)
+            return message
+    return None
+
+
+def remove_message(message_id: str) -> None:
+    st.session_state.messages = [
+        message for message in st.session_state.messages
+        if message["id"] != message_id
+    ]
+    conversation = active_conversation()
+    if conversation:
+        conversation["messages"] = [
+            message for message in conversation["messages"]
+            if message["id"] != message_id
+        ]
+
+
+def model_history(messages: list[dict]) -> list[dict]:
+    return [
+        {"role": message["role"], "content": message["content"]}
+        for message in messages
+        if message.get("role") in {"user", "assistant"}
+        and isinstance(message.get("content"), str)
+        and not message.get("error")
+    ]
 
 
 def conversation_groups() -> dict[str, list[dict]]:

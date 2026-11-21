@@ -18,7 +18,7 @@ def capture(name: str, width: int, height: int, color_scheme: str) -> None:
         )
         page = context.new_page()
         page.goto(BASE_URL, wait_until="networkidle")
-        page.wait_for_timeout(2500)
+        page.wait_for_timeout(5000)
         if width < 900:
             collapse_button = page.locator('[data-testid="stSidebarCollapseButton"]')
             if collapse_button.count():
@@ -26,7 +26,7 @@ def capture(name: str, width: int, height: int, color_scheme: str) -> None:
                     collapse_button.click()
                     page.wait_for_timeout(500)
         page.screenshot(
-            path=OUTPUT_DIR / f"phase2-{width}-{color_scheme}.png",
+            path=OUTPUT_DIR / f"phase3-{width}-{color_scheme}.png",
             full_page=True,
         )
         browser.close()
