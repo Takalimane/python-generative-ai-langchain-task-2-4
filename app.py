@@ -21,10 +21,14 @@ from src.rag_agent_app.diagnostics import (
     preflight_openrouter,
     sanitize_key,
 )
+from src.rag_agent_app.ui.styles import knowledge_studio_css
+from src.rag_agent_app.ui.state import init_app_state
 
 
 load_dotenv()
 install_redacting_logs()
+init_app_state()
+st.markdown(knowledge_studio_css(), unsafe_allow_html=True)
 st.set_page_config(
     page_title="Knowledge Studio",
     page_icon="◈",
@@ -85,8 +89,6 @@ st.markdown(
       font-family: Inter, ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
       color: var(--ink);
     }
-    #MainMenu, footer, header { visibility: hidden; }
-    [data-testid="stHeader"] { height: 0; }
     [data-testid="stAppViewContainer"] { background: #fbfbfc; }
     [data-testid="stMainBlockContainer"] {
       max-width: 1180px;
@@ -342,20 +344,19 @@ header_left, header_right = st.columns([8.2, 1.8], vertical_alignment="center")
 with header_left:
     st.markdown(
         """
-        <div class="topbar">
-          <div class="brand">
-            <div class="brand-mark">K</div>
-            <div>
-              <div class="brand-name">Knowledge Studio</div>
-              <div class="brand-status"><span class="status-dot"></span>Grounded workspace</div>
-            </div>
+        <div class="ks-topbar">
+          <div class="ks-brand">
+            <div class="ks-brand-mark">K</div>
+            <span>Knowledge Studio</span>
+            <span style="font-size:.75rem;font-weight:500;color:var(--ks-muted)">
+              <span class="ks-status-dot"></span>Grounded workspace
+            </span>
           </div>
         </div>
         """,
         unsafe_allow_html=True,
     )
 with header_right:
-    st.markdown('<div class="topbar"></div>', unsafe_allow_html=True)
     with st.popover("⚙  Settings", use_container_width=True):
         st.subheader("Configuration")
         provider = st.selectbox(
