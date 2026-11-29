@@ -716,7 +716,7 @@ with chat_col:
                                 model=chat_model,
                                 tools=tools,
                                 system_prompt=REACT_SYSTEM_PROMPT,
-                                max_steps=6,
+                                max_steps=8,
                                 tool_timeout=2.0,
                             )
 

@@ -6,6 +6,7 @@ import ast
 import math
 import operator
 import queue
+import re
 import threading
 from pathlib import Path
 from typing import Callable
@@ -20,6 +21,8 @@ ALLOWED_ROOT.mkdir(parents=True, exist_ok=True)
 
 
 def calculate(expression: str) -> str:
+    expression = str(expression).strip().strip('"').strip("'").strip("`").strip()
+    expression = expression.rstrip("=").strip()
     if len(expression) > 200:
         return "Calculator error: expression is too long"
 
@@ -81,25 +84,72 @@ def calculate(expression: str) -> str:
         return f"Calculator error: {exc}"
 
 
-def read_local_file(path: str) -> str:
-    relative = Path(path)
-    if relative.is_absolute():
-        return "Error: file access is restricted to the project workspace"
-    denied_names = {".git", ".streamlit"}
-    if relative.parts and (relative.parts[0] in denied_names):
-        return "Error: file access is restricted to the project workspace"
-    if any(part.startswith(".env") for part in relative.parts):
-        return "Error: file access is restricted to the project workspace"
-    if relative.name.startswith(".") and relative.name not in {".gitignore"}:
-        return "Error: file access is restricted to the project workspace"
+RESTRICTED = "Error: file access is restricted to the project workspace"
+SENSITIVE_NAMES = {"id_rsa", "secrets.toml"}
+SENSITIVE_SUFFIXES = {".key", ".pem", ".p12", ".pfx", ".secret"}
 
-    candidate = (ALLOWED_ROOT / relative).resolve(strict=False)
-    if not candidate.is_relative_to(ALLOWED_ROOT):
-        return "Error: file access is restricted to the project workspace"
-    if candidate.is_symlink():
+
+def _normalize_workspace_path(raw: str) -> str | None:
+    value = str(raw).strip().strip('"').strip("'").replace("\\", "/")
+    if re.match(r"^[A-Za-z]:", value) or value.startswith("//"):
+        return None
+    while value.startswith("/") or value.startswith("./"):
+        value = value[1:] if value.startswith("/") else value[2:]
+    if value.startswith("workspace/"):
+        value = value[len("workspace/"):]
+    elif value == "workspace":
+        value = ""
+    return value
+
+
+def _available_files(limit: int = 50) -> list[str]:
+    root = ALLOWED_ROOT.resolve(strict=False)
+    if not root.is_dir():
+        return []
+    files: list[str] = []
+    for path in root.rglob("*"):
+        relative = path.relative_to(root)
+        if any(part.startswith(".") for part in relative.parts):
+            continue
+        if path.is_symlink() or not path.is_file():
+            continue
+        name = path.name.lower()
+        if name in SENSITIVE_NAMES or Path(name).suffix in SENSITIVE_SUFFIXES:
+            continue
+        files.append(relative.as_posix())
+    return sorted(files)[:limit]
+
+
+def read_local_file(path: str) -> str:
+    relative_value = _normalize_workspace_path(path)
+    if relative_value is None:
+        return RESTRICTED
+
+    relative = Path(relative_value)
+    parts = relative.parts
+    if ".." in parts:
+        return RESTRICTED
+    if any(part.startswith(".env") for part in parts):
+        return RESTRICTED
+    if any(
+        part.startswith(".") and part not in {".gitignore"}
+        for part in parts
+    ):
+        return RESTRICTED
+    name = relative.name.lower()
+    if name in SENSITIVE_NAMES or Path(name).suffix in SENSITIVE_SUFFIXES:
+        return RESTRICTED
+
+    raw_candidate = ALLOWED_ROOT / relative
+    if raw_candidate.is_symlink():
         return "Error: symbolic links are not allowed"
+    candidate = raw_candidate.resolve(strict=False)
+    if not candidate.is_relative_to(ALLOWED_ROOT.resolve(strict=False)):
+        return RESTRICTED
     if not candidate.is_file():
-        return f"Error: file not found: {path}"
+        available = _available_files()
+        listing = ", ".join(available) if available else "no files are available"
+        return f"Error: file not found: {path}. Available files: {listing}"
     if candidate.stat().st_size > 200_000:
         return "Error: file exceeds the 200 KB reading limit"
     try:
@@ -155,7 +205,10 @@ def build_core_tools(tavily_key: str | None = None) -> list[StructuredTool]:
         StructuredTool.from_function(
             func=read_local_file,
             name="local_file_reader",
-            description="Read a UTF-8 text file inside the project workspace. Input: relative file path.",
+            description=(
+                "Read a UTF-8 text file inside the project workspace. "
+                "Input: one relative path, optionally prefixed with workspace/ or a leading slash."
+            ),
         ),
         StructuredTool.from_function(
             func=lambda query: web_search(query, tavily_key=tavily_key),

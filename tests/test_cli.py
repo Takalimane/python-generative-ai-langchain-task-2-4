@@ -28,6 +28,7 @@ def test_agent_cli_help_exposes_required_flags(capsys):
     output = capsys.readouterr().out
     for flag in ("--ask", "--provider", "--model", "--max-steps", "--no-color", "--mode"):
         assert flag in output
+    assert "default: 8" in output
 
 
 def test_agent_cli_one_shot_with_scripted_model(monkeypatch, capsys):
@@ -61,6 +62,27 @@ def test_agent_cli_rejects_zero_max_steps(monkeypatch, capsys):
     assert agent_cli.main(["--ask", "q", "--max-steps", "0", "--no-color"]) == 1
     captured = capsys.readouterr()
     assert "max-steps" in (captured.out + captured.err)
+
+
+def test_agent_cli_uses_friendly_error_for_model_failures(monkeypatch, capsys):
+    config = AppConfig(
+        provider="gemini",
+        chat_model="gemini-2.0-flash",
+        embedding_provider="gemini",
+        tavily_key=None,
+        gemini_key="AIza" + "1" * 30,
+    )
+
+    class BrokenModel:
+        def invoke(self, messages, stop=None):
+            raise RuntimeError("boom")
+
+    monkeypatch.setattr(agent_cli, "_config", lambda args: config)
+    monkeypatch.setattr(agent_cli, "_model", lambda cfg: BrokenModel())
+    assert agent_cli.main(["--ask", "q", "--no-color"]) == 0
+    captured = capsys.readouterr()
+    assert "Request could not be completed" in captured.out
+    assert "Traceback" not in (captured.out + captured.err)
 
 
 def test_rag_cli_index_and_ask_with_fakes(monkeypatch, capsys, tmp_path):

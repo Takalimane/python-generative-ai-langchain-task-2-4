@@ -47,3 +47,16 @@ def test_build_react_loop_uses_own_prompt_without_hub():
     assert "LangChain Hub" not in loop.system_prompt
     assert "hub://" not in loop.system_prompt
     assert loop.run("q") == "ok"
+
+
+def test_react_prompt_has_few_shot_and_one_action_instruction():
+    assert "Worked example" in REACT_SYSTEM_PROMPT
+    assert "exactly one Action per turn" in REACT_SYSTEM_PROMPT
+    assert "STOP and wait" in REACT_SYSTEM_PROMPT
+    assert "Action Input: 17*23" in REACT_SYSTEM_PROMPT
+    assert "Observation: 391" in REACT_SYSTEM_PROMPT
+
+
+def test_build_react_loop_defaults_to_eight_steps():
+    loop = build_react_loop(ScriptedModel(["Final Answer: ok"]), tool_timeout=1)
+    assert loop.max_steps == 8

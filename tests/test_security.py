@@ -82,6 +82,11 @@ def test_calculator_allows_standard_math():
     assert calculate("sqrt(16)") == "4.0"
 
 
+def test_calculator_strips_trailing_equals_and_whitespace():
+    assert calculate("  (12 + 3) * 2 = ") == "30"
+    assert calculate("`17*23`") == "391"
+
+
 def test_file_reader_denies_secrets_dotfiles_and_escapes(tmp_path, monkeypatch):
     root = Path.cwd() / "workspace"
     monkeypatch.setattr("rag_agent_app.tools.ALLOWED_ROOT", root.resolve())
@@ -100,6 +105,40 @@ def test_file_reader_redacts_keys_in_file_contents(tmp_path, monkeypatch):
     target = tmp_path / "secrets.txt"
     target.write_text("key=sk-or-" + "s" * 30, encoding="utf-8")
     assert "[REDACTED]" in read_local_file("secrets.txt")
+
+
+def test_file_reader_accepts_workspace_prefix_leading_slash_and_bare_name(tmp_path, monkeypatch):
+    import rag_agent_app.tools as tools
+
+    root = tmp_path / "workspace"
+    root.mkdir()
+    (root / "notes.txt").write_text("hello workspace", encoding="utf-8")
+    monkeypatch.setattr(tools, "ALLOWED_ROOT", root.resolve())
+
+    for requested in (
+        "notes.txt",
+        "workspace/notes.txt",
+        "./workspace/notes.txt",
+        "/notes.txt",
+        "/workspace/notes.txt",
+    ):
+        assert read_local_file(requested) == "hello workspace"
+
+
+def test_file_reader_missing_file_lists_available_files(tmp_path, monkeypatch):
+    import rag_agent_app.tools as tools
+
+    root = tmp_path / "workspace"
+    root.mkdir()
+    (root / "notes.txt").write_text("present", encoding="utf-8")
+    (root / "README.txt").write_text("present", encoding="utf-8")
+    monkeypatch.setattr(tools, "ALLOWED_ROOT", root.resolve())
+
+    message = read_local_file("missing.txt")
+    assert "file not found" in message
+    assert "Available files:" in message
+    assert "notes.txt" in message
+    assert "README.txt" in message
 
 
 def test_run_tool_timeout_is_bounded():

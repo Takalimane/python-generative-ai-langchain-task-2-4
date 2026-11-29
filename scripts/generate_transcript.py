@@ -44,7 +44,7 @@ def main() -> None:
         model=FakeModel(),
         tools=tools,
         system_prompt="Use tools one at a time, then give Final Answer.",
-        max_steps=6,
+        max_steps=8,
         tool_timeout=2.0,
         observation_chars=400,
     )

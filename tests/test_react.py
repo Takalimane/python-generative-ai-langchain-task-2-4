@@ -5,10 +5,13 @@ from __future__ import annotations
 import pytest
 
 from rag_agent_app.react import (
+    FINAL_NUDGE,
     FINAL_TOKEN,
     PARSE_RETRY_HINT,
+    STOP_SEQUENCES,
     ReActLoop,
     parse_react_step,
+    strip_model_invented_observations,
 )
 
 
@@ -16,9 +19,11 @@ class ScriptedModel:
     def __init__(self, replies: list[str]) -> None:
         self.replies = list(replies)
         self.seen: list[list[dict]] = []
+        self.stops: list[list[str] | None] = []
 
-    def invoke(self, messages):
+    def invoke(self, messages, stop=None):
         self.seen.append(list(messages))
+        self.stops.append(stop)
         return type("Response", (), {"content": self.replies.pop(0) if self.replies else ""})()
 
 
@@ -119,3 +124,117 @@ def test_tool_timeout_returns_graceful_error():
 @pytest.mark.parametrize("text", [PARSE_RETRY_HINT, "Thought: x"])
 def test_parse_never_raises(text):
     assert isinstance(parse_react_step(text).action, str)
+
+
+EXACT_TRANSCRIPT = (
+    "Thought: I need to calculate the product first.\n"
+    "Action: calculator\n"
+    "Action Input: 17*23\n"
+    "Observation: I think the answer is 391\n"
+    "Thought: Now I will read the notes.\n"
+    "Action: local_file_reader\n"
+    "Action Input: workspace/notes.txt\n"
+    "Observation: Error: file not found\n"
+    "Final Answer: 391"
+)
+
+
+def test_stop_sequences_are_passed_to_supported_models():
+    model = ScriptedModel([f"{FINAL_TOKEN} ok"])
+    loop = ReActLoop(model, {}, "system")
+    assert loop.run("q") == "ok"
+    assert model.stops[0] == STOP_SEQUENCES
+
+
+def test_model_invented_observations_are_cut_before_parsing():
+    cleaned = strip_model_invented_observations(EXACT_TRANSCRIPT)
+    assert "I think the answer" not in cleaned
+    assert "Final Answer" not in cleaned
+    step = parse_react_step(EXACT_TRANSCRIPT)
+    assert step.action == "calculator"
+    assert step.action_input == "17*23"
+    assert step.final_answer is None
+
+
+def test_action_input_uses_first_line_only_and_strips_wrappers():
+    step = parse_react_step(
+        "Thought: use it\nAction: calculator\nAction Input: `17*23=`\n"
+        "extra junk\nFinal Answer: invented"
+    )
+    assert step.action_input == "17*23"
+    assert step.final_answer is None
+
+
+def test_exact_openrouter_transcript_regression_prints_only_real_observations():
+    tool_inputs: list[str] = []
+    model = ScriptedModel([
+        EXACT_TRANSCRIPT,
+        "Thought: read notes\nAction: local_file_reader\n"
+        "Action Input: workspace/notes.txt\nObservation: invented\nFinal Answer: invented",
+        f"{FINAL_TOKEN} notes loaded",
+    ])
+    events: list[str] = []
+    loop = ReActLoop(
+        model,
+        {
+            "calculator": lambda value: tool_inputs.append(value) or "391",
+            "local_file_reader": lambda value: tool_inputs.append(value) or "notes loaded",
+        },
+        "system",
+        max_steps=4,
+    )
+    assert loop.run("compute and read", emit=events.append) == "notes loaded"
+    assert tool_inputs == ["17*23", "workspace/notes.txt"]
+    printable = [event for event in events if event.startswith("Observation:")]
+    assert printable == ["Observation: 391", "Observation: notes loaded"]
+    assert not any("invented" in event for event in events)
+
+
+def test_repeated_identical_tool_call_nudges_without_calling_twice():
+    calls: list[str] = []
+    model = ScriptedModel([
+        "Thought: compute\nAction: calculator\nAction Input: 2+2",
+        "Thought: compute again\nAction: calculator\nAction Input: 2+2",
+        f"{FINAL_TOKEN} 4",
+    ])
+    events: list[str] = []
+    loop = ReActLoop(
+        model,
+        {"calculator": lambda value: calls.append(value) or "4"},
+        "system",
+        max_steps=4,
+    )
+    assert loop.run("q", emit=events.append) == "4"
+    assert calls == ["2+2"]
+    assert "already tried" in loop.steps[1].observation
+    assert any("already tried" in event for event in events)
+
+
+def test_successful_observation_nudges_toward_final_answer():
+    model = ScriptedModel([
+        "Thought: compute\nAction: calculator\nAction Input: 6*7",
+        f"{FINAL_TOKEN} 42",
+    ])
+    loop = ReActLoop(model, {"calculator": lambda value: "42"}, "system", max_steps=3)
+    assert loop.run("q") == "42"
+    assert any(
+        any(message.get("content") == FINAL_NUDGE for message in turn)
+        for turn in model.seen
+    )
+
+
+def test_step_limit_returns_best_partial_answer():
+    model = ScriptedModel([
+        "Thought: compute\nAction: calculator\nAction Input: 8*8"
+    ] * 3)
+    events: list[str] = []
+    loop = ReActLoop(
+        model,
+        {"calculator": lambda value: "64"},
+        "system",
+        max_steps=2,
+    )
+    answer = loop.run("q", emit=events.append)
+    assert answer.lower().startswith("step limit")
+    assert "64" in answer
+    assert any("Step limit" in event for event in events)

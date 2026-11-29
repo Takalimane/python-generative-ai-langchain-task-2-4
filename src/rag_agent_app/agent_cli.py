@@ -44,7 +44,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--ask", metavar="QUESTION", help="answer one question and exit")
     parser.add_argument("--provider", choices=["gemini", "openrouter", "openai"], help="chat provider")
     parser.add_argument("--model", help="chat model name")
-    parser.add_argument("--max-steps", type=int, default=6, help="maximum ReAct steps (default: 6)")
+    parser.add_argument("--max-steps", type=int, default=8, help="maximum ReAct steps (default: 8)")
     parser.add_argument("--mode", choices=["react", "tools"], default="react", help="agent mode (default: react)")
     parser.add_argument("--no-color", action="store_true", help="disable ANSI colours")
     return parser
@@ -140,7 +140,12 @@ def answer_question(args: argparse.Namespace, question: str, printer: Printer) -
         else:
             printer.line("dim", text)
 
-    answer = loop.run(question, emit=emit)
+    try:
+        answer = loop.run(question, emit=emit)
+    except Exception as exc:
+        title, hint, _auth = friendly_error(exc)
+        printer.line("error", f"{title}. {hint}")
+        return ""
     printer.line("final", f"Final Answer: {answer}")
     return answer
 
