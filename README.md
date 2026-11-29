@@ -1,32 +1,34 @@
-# LangChain RAG & Tool Agent
+# LangChain RAG, Tool Agent & Streamlit Studio
 
-A Streamlit application covering internship Tasks 2, 3, and 4:
+Combined internship submission for **Tasks 2, 3 and 4**. All providers used are free-tier or keyless where possible; no API key is ever printed, logged, or committed.
 
-- PDF/TXT/MD/CSV loading
-- Recursive text chunking
-- FAISS vector retrieval
-- Strict, source-grounded answers with filename/page citations
-- Gemini or OpenRouter free chat, plus Gemini/OpenAI embeddings
-- Calculator and local file tools
-- Keyless DuckDuckGo web search, or optional Tavily
-- Streaming-ready chat interface with session history
+## Requirements → files → tests
 
-## Setup
+| Official requirement | Implementation | Verification |
+| --- | --- | --- |
+| **Task 2:** Load PDF/text docs, chunk recursively, embed, store in ChromaDB or FAISS, retrieve context | `src/rag_agent_app/rag.py` (`DocumentIndex`, `RecursiveCharacterTextSplitter`, `embed_with_backoff`, `FAISS`) | `tests/test_rag.py`, `tests/test_security.py::test_document_index_adds_one_page_citations`, `tests/test_security.py::test_batch_embedding_retries_on_rate_limit` |
+| Deliverable: working RAG answering **strictly from loaded custom PDFs**, with **source page citations** | `src/rag_agent_app/rag.py` (`SYSTEM_PROMPT`, `build_rag_chain`, `format_answer`), `src/rag_agent_app/rag_cli.py`, `examples/sample.pdf`, `examples/rag_questions.md` | `tests/test_cli.py::test_rag_cli_index_and_ask_with_fakes`, `tests/test_security.py::test_format_answer_appends_locations_and_preserves_abstention` |
+| **Task 3:** LangChain/function-calling agent with real-time web search (DuckDuckGo/Tavily), Python math calculator, local file reader | `src/rag_agent_app/tools.py` (`web_search`, `calculate`, `read_local_file`), `src/rag_agent_app/agent.py` | `tests/test_tools.py`, `tests/test_security.py`, `tests/test_agent_tools.py` |
+| Deliverable: **console AI agent** autonomously choosing/invoking tools for compound queries, showing **Thought / Action / Action Input / Observation → Final Answer** | `src/rag_agent_app/react.py`, `src/rag_agent_app/agent_cli.py`, `scripts/run_agent.py`, `examples/agent_queries.md`, `docs/agent_transcript.md` | `tests/test_react.py`, `tests/test_agent_tools.py::test_compound_query_selects_three_tools_in_order`, `tests/test_cli.py::test_agent_cli_one_shot_with_scripted_model` |
+| Robustness: parse-error retry, max steps, per-tool timeout, redacted observations | `src/rag_agent_app/react.py`, `src/rag_agent_app/tools.py::run_tool` | `tests/test_react.py::test_retry_hint_on_malformed_then_final`, `test_max_steps_cap`, `test_tool_timeout_returns_graceful_error` |
+| **Task 4:** Streamlit UI with streaming tokens, chat history, clear session-state management (`st.chat_message`, `st.chat_input`, `st.session_state`) | `app.py`, `src/rag_agent_app/ui/state.py`, `src/rag_agent_app/ui/chat.py` | `tests/test_phase3_ui.py`, `tests/test_ui.py`, `scripts/verify_ui_live.py` |
+| Deliverable: interactive local browser app with real-time streaming (`st.write_stream`) | `app.py` (`stream_answer`, `stream_agent`), `docs/screenshots/phase4-*.png` | `tests/test_phase3_ui.py::test_apptest_streaming_answer`, live Playwright run |
+
+## Quick start
 
 ```powershell
 py -3 -m venv .venv
 .\.venv\Scripts\Activate.ps1
 python -m pip install -e ".[test]"
 Copy-Item .env.example .env
+python -m pytest
 ```
 
-### No-payment option: Gemini
+## Free provider setup
 
-Create a Gemini API key in Google AI Studio. It can be used with the API free tier; no
-billing or credit card is required for eligible free-tier usage.
+### Gemini (recommended, no billing)
 
-In Settings, select **Gemini**, enter the key, and use the app. The key is also used for
-free Gemini embeddings.
+Create a key in Google AI Studio. Used for both chat and embeddings; the code passes it explicitly as `google_api_key` because the library reads `GOOGLE_API_KEY` while this project uses `GEMINI_API_KEY`.
 
 ```dotenv
 AI_PROVIDER=gemini
@@ -35,10 +37,7 @@ GEMINI_MODEL=gemini-2.0-flash
 EMBEDDING_PROVIDER=gemini
 ```
 
-### No-payment option: OpenRouter
-
-OpenRouter also provides a free-model router. Create an OpenRouter API key and select
-**OpenRouter** in Settings. For document embeddings, also enter a Gemini API key.
+### OpenRouter (free models)
 
 ```dotenv
 AI_PROVIDER=openrouter
@@ -48,32 +47,74 @@ GEMINI_API_KEY=your_gemini_key
 EMBEDDING_PROVIDER=gemini
 ```
 
-### Optional: OpenAI
+### Web search
 
-```dotenv
-AI_PROVIDER=openai
-OPENAI_API_KEY=your_key
-OPENAI_MODEL=gpt-4o-mini
-EMBEDDING_PROVIDER=openai
+DuckDuckGo is keyless and is the default. Add `TAVILY_API_KEY` to use Tavily instead.
+
+### Paid (optional)
+
+`AI_PROVIDER=openai` with `OPENAI_API_KEY` requires credits. No paid API is required for this submission.
+
+## Run commands
+
+### Task 2 — RAG console
+
+```powershell
+python -m rag_agent_app.rag_cli index examples/sample.pdf
+python -m rag_agent_app.rag_cli ask "What is the purpose of the Aurora project?"
+python -m rag_agent_app.rag_cli chat
 ```
 
-Enable web search in the sidebar. It uses DuckDuckGo without an API key by default.
-Set `TAVILY_API_KEY` to use Tavily instead.
+Global options go before the subcommand: `--chunk-size`, `--chunk-overlap`, `--batch-size`, `--top-k`, `--index-dir`, `--max-distance`. The FAISS index persists in `data/index/`.
 
-## Run
+**Why FAISS?** It is explicitly permitted by the task, runs locally, has no hosted service or extra key, and is already a pinned dependency. For Chroma, replace `FAISS.from_embeddings`/`FAISS.load_local` in `rag.py` with `Chroma.from_embeddings`/`Chroma.load_local`; the splitter, prompt, and citation logic are unchanged.
+
+**Why LCEL instead of RetrievalQA?** `RetrievalQA` is deprecated in the installed LangChain 0.3.30. `build_rag_chain` uses `RunnablePassthrough | ChatPromptTemplate | model | StrOutputParser`, which is the current supported pattern.
+
+If the retrieved passages do not contain the answer, the pipeline replies exactly:
+
+> The uploaded documents don't contain enough information to answer that.
+
+### Task 3 — console agent
+
+```powershell
+python -m rag_agent_app.agent_cli
+python -m rag_agent_app.agent_cli --ask "Search the latest stable Python version, compute how many days since 3.12 was released, then read workspace/notes.txt and summarise it."
+python -m rag_agent_app.agent_cli --mode tools --model gemini-2.0-flash --max-steps 8 --no-color
+python scripts/run_agent.py --ask "what is 15*2"
+```
+
+Default mode is a self-contained text ReAct loop (no LangChain Hub/network prompt dependency), so it works even when the model lacks native tool calling. `--mode tools` uses `create_tool_calling_agent`. Flags: `--ask`, `--provider`, `--model`, `--max-steps` (default 6), `--mode`, `--no-color`.
+
+A real, redacted, fully offline transcript is saved at [`docs/agent_transcript.md`](docs/agent_transcript.md).
+
+### Task 4 — Streamlit UI
 
 ```powershell
 streamlit run app.py
 ```
 
-Upload a PDF or text document, build the document index, and ask a question. Answers from documents include source filenames and PDF page numbers. If the documents do not contain the answer, the app is prompted to state that rather than inventing a response.
+Upload a PDF/TXT/MD/CSV in the sidebar, click **Index**, then ask questions. Sources appear in the right panel; tokens stream progressively; history survives reruns via `st.session_state`. The app runs either the RAG path (when an index exists) or the agent path (with ReAct fallback when the model rejects tools).
 
-## Tests
+Screenshots (1440×900 and 390×844, light/dark): `docs/screenshots/phase4-*.png`.
 
-```powershell
-python -m pytest
-```
+## Troubleshooting
+
+| Symptom | Cause and fix |
+| --- | --- |
+| **401 Missing Authentication header** | Earlier code passed `api_key=` to `ChatOpenAI`; in LangChain 0.3 the effective field is `openai_api_key`. Fixed in `providers.py` together with `HTTP-Referer`/`X-Title` headers. Run `python scripts/smoke_openrouter.py` — it prints only `describe_key` flags, never the key. Check for quotes, `Bearer` prefix, internal whitespace, or a key from the wrong provider. |
+| **402** | Free model/account needs credits. Choose another model or switch to Gemini. |
+| **404** | Wrong model id or endpoint. Check `OPENROUTER_MODEL`/`GEMINI_MODEL`. |
+| **429** | Free-tier quota/rate limit. RAG embedding batches back off automatically; wait and retry chat calls. |
+| **Stale env var** | Restart the terminal/Streamlit after editing `.env`; `load_dotenv()` runs once at startup. Keys entered in Settings live in `st.session_state`, not `os.environ`. |
+| **Proxy / network** | `HTTP_PROXY`/`HTTPS_PROXY`/`ALL_PROXY` hosts are shown (not values) in Settings → Diagnostics. |
+| **No tool calling** | Use the default `--mode react`; the Streamlit UI also falls back to the same ReAct core automatically. |
+| **Unicode/ascii errors** | `safe_external_text` normalises smart punctuation before provider calls. |
+| **File reader denied** | Only `workspace/` is accessible; `.env*`, dotfiles, `.git`, absolute paths and symlinks are rejected. |
+| **Calculator rejected** | AST-only arithmetic, 200-char input cap, exponent caps, 2-second timeout (`9**9**9` fails fast). |
 
 ## Safety
 
-API keys remain in environment variables and are never committed. The local file tool is restricted to the project workspace and has a 200 KB size limit.
+- Keys stay in `st.session_state` (UI) or environment variables (console); never logged, printed, or committed.
+- Dynamic HTML is escaped; tool observations and logs are redacted; no raw tracebacks are rendered.
+- The file reader is sandboxed to `workspace/`; calculator is AST-based with length/exponent caps.
