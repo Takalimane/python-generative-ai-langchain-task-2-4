@@ -9,6 +9,7 @@ from uuid import uuid4
 
 import streamlit as st
 from dotenv import load_dotenv
+from langchain_core.callbacks import BaseCallbackHandler
 from langchain_core.messages import AIMessage, HumanMessage, SystemMessage
 from langchain_core.tools import StructuredTool
 
@@ -19,14 +20,15 @@ from src.rag_agent_app.rag import REBUILD_HINT, DocumentIndex
 from src.rag_agent_app.tools import web_search
 from src.rag_agent_app import safe_external_text
 from src.rag_agent_app.diagnostics import (
+    ProviderDailyLimitError,
     StageError,
-    friendly_error,
     install_redacting_logs,
+    provider_error_summary,
     redact_secrets,
     sanitize_key,
 )
 from src.rag_agent_app.ui.styles import knowledge_studio_css
-from src.rag_agent_app.ui.sidebar import render_sidebar, settings_dialog
+from src.rag_agent_app.ui.sidebar import count_api_request, render_sidebar, settings_dialog
 from src.rag_agent_app.ui.chat import (
     elapsed_ms,
     composer_placeholder,
@@ -537,6 +539,7 @@ with chat_col:
             answer = ""
 
             stage = "chat"
+            config = None
             try:
                 config = resolved_config()
                 if config.provider == "openai":
@@ -575,11 +578,8 @@ with chat_col:
                             question, k=int(st.session_state.get("doc_top_k", 5))
                         )
                     except Exception as exc:
-                        detail = redact_secrets(str(exc)).strip().splitlines()
                         raise StageError(
-                            "retrieval",
-                            f"Retrieval failed: {detail[0] if detail else type(exc).__name__}",
-                            hint=REBUILD_HINT,
+                            "retrieval", "Retrieval failed.", hint=REBUILD_HINT
                         ) from exc
                     stage = "chat"
                     st.session_state.sources = [
@@ -650,6 +650,7 @@ with chat_col:
                         first_token_seen = [False]
 
                         def stream_answer():
+                            count_api_request()
                             for chunk in chat_model.stream(stream_messages):
                                 if st.session_state.stream_stop_requested:
                                     break
@@ -716,12 +717,16 @@ with chat_col:
                         if web_tool is not None:
                             tools["web_search"] = lambda query: str(web_tool.invoke(query))
 
+                        class RequestCountingCallback(BaseCallbackHandler):
+                            def on_llm_start(self, serialized, prompts, **kwargs) -> None:
+                                count_api_request()
+
                         try:
                             executor = build_agent(chat_model, web_tool, rag_tool)
                             for event in executor.stream({
                                 "input": safe_external_text(question),
                                 "chat_history": prior,
-                            }):
+                            }, config={"callbacks": [RequestCountingCallback()]}):
                                 if st.session_state.stream_stop_requested:
                                     break
                                 for step in event.get("steps", []) if isinstance(event, dict) else []:
@@ -740,13 +745,16 @@ with chat_col:
                             if first_token_seen[0]:
                                 return
                             raise RuntimeError("native tool calling produced no output")
+                        except ProviderDailyLimitError:
+                            raise
                         except Exception:
                             loop = ReActLoop(
                                 model=chat_model,
                                 tools=tools,
                                 system_prompt=REACT_SYSTEM_PROMPT,
-                                max_steps=8,
+                                max_steps=6,
                                 tool_timeout=2.0,
+                                count_request=count_api_request,
                             )
 
                             def record(text: str) -> None:
@@ -771,12 +779,19 @@ with chat_col:
 
             except Exception as exc:
                 if isinstance(exc, StageError):
-                    title = f"{exc.stage} error: {redact_secrets(str(exc))}"
-                    hint = exc.hint or "Check the settings and retry."
+                    title = provider_error_summary(
+                        exc, exc.stage, getattr(config, "provider", "unknown"),
+                        getattr(config, "chat_model", "unknown"),
+                    )
+                    hint = redact_secrets(exc.hint or "Check the settings and retry.")
                     code = exc.stage
                     auth = False
                 else:
                     title, hint, code, auth = error_details(exc)
+                    title = provider_error_summary(
+                        exc, stage, getattr(config, "provider", "unknown"),
+                        getattr(config, "chat_model", "unknown"),
+                    )
                     code = f"{stage}: {code}" if code else stage
                 st.session_state.last_error = {
                     "id": str(uuid4()),

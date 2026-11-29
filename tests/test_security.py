@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+from datetime import datetime
 from pathlib import Path
+from types import SimpleNamespace
 import sys
 import warnings
 
+import httpx
 import pytest
 
 from langchain_core.documents import Document
@@ -16,6 +19,10 @@ from rag_agent_app.diagnostics import (
     configure_console_utf8,
     describe_key,
     install_redacting_logs,
+    is_openrouter_free_daily_limit,
+    openrouter_daily_limit_hint,
+    preflight_openrouter,
+    provider_error_summary,
     redact_secrets,
     sanitize_key,
 )
@@ -79,6 +86,80 @@ def test_redact_secrets_covers_key_shapes():
 def test_redact_secrets_covers_user_id_fields():
     assert "user-42" not in redact_secrets("user_id=user-42")
     assert "abc123" not in redact_secrets('user_id: "abc123"')
+
+
+def test_redact_secrets_covers_ids_metadata_and_headers():
+    text = (
+        'GET failed: Authorization: Bearer abc123def456, '
+        'request_id="req-8f3a1c2d4e5b", '
+        'metadata={"limit":50,"remaining":0}'
+    )
+    cleaned = redact_secrets(text)
+    assert "abc123def456" not in cleaned
+    assert "req-8f3a1c2d4e5b" not in cleaned
+    assert '{"limit":50,"remaining":0}' not in cleaned
+    assert "Authorization: [REDACTED]" in cleaned
+    assert "request_id=[REDACTED]" in cleaned
+
+
+RAW_OPENROUTER_429 = (
+    '429 Too Many Requests: {"error":{"code":429,'
+    '"message":"free-models-per-day limit reached",'
+    '"limit_source":"openrouter_free_tier_daily",'
+    '"metadata":{"limit":50,"remaining":0},'
+    '"user_id":"user-8f3a1c2d4e5b"}}'
+)
+
+
+class FakeRateLimitError(Exception):
+    def __init__(self, message: str, headers: dict | None = None) -> None:
+        super().__init__(message)
+        self.status_code = 429
+        self.headers = headers or {}
+
+
+def test_provider_error_summary_never_prints_openrouter_body():
+    exc = FakeRateLimitError(RAW_OPENROUTER_429)
+    summary = provider_error_summary(exc, "chat", "openrouter", "openrouter/free")
+    assert is_openrouter_free_daily_limit(exc)
+    assert summary.startswith("chat error: openrouter/openrouter/free")
+    assert "status 429" in summary
+    assert "OpenRouter free daily limit reached (50 requests/day without credits)" in summary
+    for leaked in (
+        "user-8f3a1c2d4e5b",
+        "free-models-per-day",
+        "limit_source",
+        "metadata",
+        "Too Many Requests",
+    ):
+        assert leaked not in summary
+
+
+def test_openrouter_daily_limit_uses_local_reset_header():
+    epoch_ms = int(datetime.now().timestamp() * 1000) + 3_600_000
+    exc = FakeRateLimitError(
+        RAW_OPENROUTER_429,
+        headers={"X-RateLimit-Reset": str(epoch_ms)},
+    )
+    hint = openrouter_daily_limit_hint(exc)
+    assert "Resets at 20" in hint
+    assert "Options: wait for reset, or use another provider." in hint
+
+
+def test_preflight_openrouter_uses_free_get_key_endpoint_only(monkeypatch):
+    calls: list[str] = []
+
+    def fake_get(url, **kwargs):
+        calls.append(url)
+        return SimpleNamespace(status_code=200)
+
+    def no_post(*args, **kwargs):
+        raise AssertionError("completion request must not be used for Test connection")
+
+    monkeypatch.setattr(httpx, "get", fake_get)
+    monkeypatch.setattr(httpx, "post", no_post)
+    assert preflight_openrouter("sk-or-" + "k" * 30) == (200, "Verified")
+    assert calls == ["https://openrouter.ai/api/v1/key"]
 
 
 def test_sanitize_key_strips_bearer_quotes_and_spaces():

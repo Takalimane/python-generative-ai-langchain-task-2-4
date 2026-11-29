@@ -57,6 +57,6 @@ def test_react_prompt_has_few_shot_and_one_action_instruction():
     assert "Observation: 391" in REACT_SYSTEM_PROMPT
 
 
-def test_build_react_loop_defaults_to_eight_steps():
+def test_build_react_loop_defaults_to_six_steps():
     loop = build_react_loop(ScriptedModel(["Final Answer: ok"]), tool_timeout=1)
-    assert loop.max_steps == 8
+    assert loop.max_steps == 6

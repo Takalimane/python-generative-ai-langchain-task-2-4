@@ -40,6 +40,7 @@ def init_app_state() -> None:
         "indexing_progress": 0.0,
         "indexing_total": 0,
         "offline_warning": None,
+        "api_requests": 0,
     }
     for key, value in defaults.items():
         if key not in st.session_state:

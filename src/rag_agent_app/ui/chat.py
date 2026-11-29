@@ -7,22 +7,17 @@ from time import perf_counter
 
 import streamlit as st
 
+from ..diagnostics import (
+    is_openrouter_free_daily_limit,
+    openrouter_daily_limit_hint,
+    provider_status_code,
+    redact_secrets,
+)
 from .state import update_message
 
 
-SECRET_PATTERNS = (
-    re.compile(r"sk-or-[A-Za-z0-9_-]+"),
-    re.compile(r"sk-[A-Za-z0-9_-]{20,}"),
-    re.compile(r"AIza[0-9A-Za-z_-]{20,}"),
-    re.compile(r"Bearer\s+\S+", re.IGNORECASE),
-)
-
-
 def redact_text(value: object) -> str:
-    text = str(value)
-    for pattern in SECRET_PATTERNS:
-        text = pattern.sub("[REDACTED]", text)
-    return text
+    return redact_secrets(value)
 
 
 def rendered_answer(answer: str, sources: list[dict]) -> str:
@@ -119,18 +114,20 @@ def not_found_card() -> None:
 
 
 def error_details(exc: Exception) -> tuple[str, str, str, bool]:
-    status = getattr(exc, "status_code", None)
+    status = provider_status_code(exc)
     name = exc.__class__.__name__
     text = str(exc)
+    if is_openrouter_free_daily_limit(exc):
+        return "Rate limit reached", openrouter_daily_limit_hint(exc), "429", True
     if isinstance(exc, TimeoutError) or name in {"APITimeoutError", "ReadTimeout"}:
         return "Request timed out", "The provider took too long to respond. Retry when the connection is ready.", "timeout", False
-    if name in {"AuthenticationError", "ConfigError"} or status == 401 or "401" in text:
+    if name in {"AuthenticationError", "ConfigError"} or status == "401" or "401" in text:
         return "Authentication rejected", "Check the provider key and try again.", "401", True
-    if status == 402 or "402" in text:
+    if status == "402" or "402" in text:
         return "Credits or quota required", "Add provider credits or choose another model.", "402", True
-    if name in {"NotFoundError"} or status == 404 or "404" in text:
+    if name in {"NotFoundError"} or status == "404" or "404" in text:
         return "Model unavailable", "The selected model or endpoint was not found.", "404", False
-    if name in {"RateLimitError", "ResourceExhausted"} or status == 429 or "429" in text:
+    if name in {"RateLimitError", "ResourceExhausted"} or status == "429" or "429" in text:
         return "Rate limit reached", "Wait briefly, then retry.", "429", False
     if name in {"APIConnectionError", "ConnectionError", "ConnectError"}:
         return "Connection failed", "Check the network or proxy and retry.", "timeout", False

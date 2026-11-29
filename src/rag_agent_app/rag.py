@@ -19,7 +19,14 @@ from langchain_core.prompts import ChatPromptTemplate
 from langchain_core.runnables import RunnablePassthrough
 from langchain_text_splitters import RecursiveCharacterTextSplitter
 
-from .diagnostics import StageError, friendly_error, redact_secrets
+from .diagnostics import (
+    StageError,
+    friendly_error,
+    is_openrouter_free_daily_limit,
+    openrouter_daily_limit_hint,
+    provider_status_code,
+    redact_secrets,
+)
 from .providers import EmbeddingSpec
 
 
@@ -119,7 +126,7 @@ def embed_with_backoff(
                 vectors.extend(embeddings.embed_documents(batch))
                 break
             except Exception as exc:
-                if not _is_rate_limit(exc) or attempt == max_retries:
+                if is_openrouter_free_daily_limit(exc) or not _is_rate_limit(exc) or attempt == max_retries:
                     raise
                 sleep(delay)
                 delay *= 2
@@ -184,11 +191,15 @@ class DocumentIndex:
                 batch_size=self.batch_size,
             )
         except Exception as exc:
-            detail = redact_secrets(str(exc)).strip().splitlines()
+            hint = (
+                openrouter_daily_limit_hint(exc)
+                if is_openrouter_free_daily_limit(exc)
+                else "Check the embedding backend or rebuild with local embeddings."
+            )
             raise StageError(
                 "embedding",
-                f"Embedding failed: {detail[0] if detail else type(exc).__name__}",
-                hint="Check the embedding backend or rebuild with local embeddings.",
+                f"Embedding request failed (status {provider_status_code(exc)}).",
+                hint=hint,
             ) from exc
         self.vector_store = FAISS.from_embeddings(
             list(zip((chunk.page_content for chunk in chunks), vectors)),
@@ -301,22 +312,16 @@ def answer_from_index(
     try:
         retrieved = index.retrieve(question, k=k, max_distance=max_distance)
     except Exception as exc:
-        detail = redact_secrets(str(exc)).strip().splitlines()
-        raise StageError(
-            "retrieval",
-            f"Retrieval failed: {detail[0] if detail else type(exc).__name__}",
-            hint=REBUILD_HINT,
-        ) from exc
+        raise StageError("retrieval", "Retrieval failed.", hint=REBUILD_HINT) from exc
     if not retrieved:
         return NOT_FOUND_MESSAGE, []
     try:
         answer = build_rag_chain(index, chat_model, k=k, max_distance=max_distance).invoke(question)
     except Exception as exc:
-        title, hint, _auth = friendly_error(exc)
-        detail = redact_secrets(str(exc)).strip().splitlines()
-        raise StageError(
-            "chat",
-            f"{title}: {detail[0] if detail else type(exc).__name__}",
-            hint=hint,
-        ) from exc
+        hint = (
+            openrouter_daily_limit_hint(exc)
+            if is_openrouter_free_daily_limit(exc)
+            else friendly_error(exc)[1]
+        )
+        raise StageError("chat", "Chat request failed.", hint=hint) from exc
     return format_answer(str(answer), retrieved), retrieved

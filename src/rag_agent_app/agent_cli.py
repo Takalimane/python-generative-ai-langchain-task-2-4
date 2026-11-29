@@ -5,8 +5,6 @@ from __future__ import annotations
 import argparse
 import sys
 from dataclasses import replace
-from datetime import datetime
-from pathlib import Path
 
 from dotenv import load_dotenv
 
@@ -15,10 +13,11 @@ from .config import AppConfig
 from .diagnostics import (
     ConfigError,
     configure_console_utf8,
-    friendly_error,
     install_redacting_logs,
+    provider_error_summary,
     redact_secrets,
     sanitize_key,
+    write_run_report,
 )
 from .providers import build_chat_model
 
@@ -57,7 +56,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="chat provider (default: key-aware Gemini/OpenRouter/OpenAI)",
     )
     parser.add_argument("--model", help="chat model name")
-    parser.add_argument("--max-steps", type=int, default=8, help="maximum ReAct steps (default: 8)")
+    parser.add_argument("--max-steps", type=int, default=6, help="maximum ReAct steps (default: 6; lowers free-tier usage)")
     parser.add_argument("--mode", choices=["react", "tools"], default="react", help="agent mode (default: react)")
     parser.add_argument("--no-color", action="store_true", help="disable ANSI colours")
     parser.add_argument("--save", metavar="PATH", help="write the redacted run to a UTF-8 Markdown file")
@@ -83,26 +82,7 @@ def _model(config: AppConfig):
 
 
 def save_run(path: str, question: str, config: AppConfig, transcript: list[str], answer: str) -> None:
-    timestamp = datetime.now().astimezone().isoformat(timespec="seconds")
-    lines = [
-        "# Agent run",
-        "",
-        f"- Timestamp: {timestamp}",
-        f"- Provider: {config.provider}",
-        f"- Model: {config.chat_model}",
-        "",
-        "## Question",
-        "",
-        redact_secrets(question),
-        "",
-        "## Transcript",
-        "",
-    ]
-    lines.extend(redact_secrets(item) for item in transcript)
-    lines.extend(["", "## Final Answer", "", redact_secrets(answer)])
-    target = Path(path)
-    target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    write_run_report(path, "Agent run", config, question, transcript, answer)
 
 
 def answer_question(args: argparse.Namespace, question: str, printer: Printer) -> str:
@@ -153,8 +133,7 @@ def answer_question(args: argparse.Namespace, question: str, printer: Printer) -
             )
             answer = str(result.get("output", "")) if isinstance(result, dict) else str(result)
         except Exception as exc:
-            title, hint, _auth = friendly_error(exc)
-            emit_line("error", f"Error: {title}. {hint}")
+            emit_line("error", provider_error_summary(exc, "chat", config.provider, config.chat_model))
             if args.save:
                 save_run(args.save, question, config, transcript, "")
             return ""
@@ -187,8 +166,7 @@ def answer_question(args: argparse.Namespace, question: str, printer: Printer) -
     try:
         answer = loop.run(question, emit=emit)
     except Exception as exc:
-        title, hint, _auth = friendly_error(exc)
-        emit_line("error", f"{title}. {hint}")
+        emit_line("error", provider_error_summary(exc, "chat", config.provider, config.chat_model))
         if args.save:
             save_run(args.save, question, config, transcript, "")
         return ""
@@ -226,8 +204,7 @@ def main(argv: list[str] | None = None) -> int:
             except ConfigError as exc:
                 printer.line("error", f"Configuration error: {exc}")
             except Exception as exc:
-                title, hint, _auth = friendly_error(exc)
-                printer.line("error", f"{title}. {hint}")
+                printer.line("error", provider_error_summary(exc, "chat"))
     except ConfigError as exc:
         printer.line("error", f"Configuration error: {exc}")
         return 1

@@ -107,7 +107,7 @@ def test_agent_cli_help_exposes_required_flags(capsys):
     output = capsys.readouterr().out
     for flag in ("--ask", "--provider", "--model", "--max-steps", "--no-color", "--mode", "--save"):
         assert flag in output
-    assert "default: 8" in output
+    assert "default: 6" in output
     assert "key-aware" in output
 
 
@@ -117,7 +117,7 @@ def test_rag_cli_help_exposes_provider_and_embedding_flags(capsys):
     except SystemExit as exc:
         assert exc.code == 0
     output = capsys.readouterr().out
-    for flag in ("--provider", "--model", "--embeddings", "--max-distance", "--verbose"):
+    for flag in ("--provider", "--model", "--embeddings", "--max-distance", "--verbose", "--save"):
         assert flag in output
 
 
@@ -260,6 +260,70 @@ def test_rag_cli_verbose_shows_full_passages(monkeypatch, capsys, tmp_path):
     output = capsys.readouterr().out
     assert "Retrieved passages:" in output
     assert "[1] notes.txt, chunk 1:" in output
+
+
+def test_rag_cli_save_accepts_options_before_and_after_subcommand(monkeypatch, capsys, tmp_path):
+    _patch_rag(monkeypatch)
+    monkeypatch.setattr(
+        rag_cli,
+        "build_chat_model",
+        lambda cfg: FakeListChatModel(responses=["café user_id=user-42 [1]."]),
+    )
+    document = tmp_path / "notes.txt"
+    document.write_text("Aurora studies coastal weather.", encoding="utf-8")
+    directory = str(tmp_path / "index")
+    before = tmp_path / "before.md"
+    after = tmp_path / "after.md"
+
+    assert rag_cli.main([
+        "--save", str(before), "--index-dir", directory,
+        "index", str(document), "--embeddings", "local",
+    ]) == 0
+    assert "# RAG run" in before.read_text(encoding="utf-8")
+
+    capsys.readouterr()
+    assert rag_cli.main([
+        "ask", "Quel est Aurora?", "--index-dir", directory,
+        "--save", str(after), "--embeddings", "local",
+    ]) == 0
+    content = after.read_text(encoding="utf-8")
+    assert "Quel est Aurora?" in content
+    assert "café user_id=[REDACTED]" in content
+    assert "user-42" not in content
+
+
+def test_rag_cli_never_prints_raw_openrouter_error_body(monkeypatch, capsys, tmp_path):
+    raw = (
+        '429 Too Many Requests: {"error":{"code":429,'
+        '"message":"free-models-per-day limit reached",'
+        '"limit_source":"openrouter_free_tier_daily",'
+        '"metadata":{"limit":50,"remaining":0},'
+        '"user_id":"user-8f3a1c2d4e5b"}}'
+    )
+
+    class BodyError(Exception):
+        status_code = 429
+
+        def __init__(self, text: str) -> None:
+            super().__init__(text)
+
+    monkeypatch.setenv("AI_PROVIDER", "openrouter")
+    monkeypatch.setenv("OPENROUTER_API_KEY", "sk-or-" + "k" * 30)
+    monkeypatch.setattr(rag_cli, "_embeddings", lambda args: (_ for _ in ()).throw(BodyError(raw)))
+
+    assert rag_cli.main(["ask", "q", "--index-dir", str(tmp_path / "missing")]) == 1
+    captured = capsys.readouterr()
+    output = captured.out + captured.err
+    assert "embedding error: openrouter/openrouter/free" in output
+    assert "status 429" in output
+    for leaked in (
+        "user-8f3a1c2d4e5b",
+        "free-models-per-day",
+        "limit_source",
+        "metadata",
+        "Too Many Requests",
+    ):
+        assert leaked not in output
 
 
 def test_rag_cli_missing_index_exits_cleanly(monkeypatch, capsys, tmp_path):

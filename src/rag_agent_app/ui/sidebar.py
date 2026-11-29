@@ -10,7 +10,14 @@ from pathlib import Path
 import streamlit as st
 
 from ..config import AppConfig
-from ..diagnostics import StageError, describe_env, preflight_openrouter, sanitize_key
+from ..diagnostics import (
+    StageError,
+    describe_env,
+    preflight_openrouter,
+    provider_error_summary,
+    redact_secrets,
+    sanitize_key,
+)
 from ..providers import resolve_embeddings
 from ..rag import DocumentIndex
 from .state import conversation_groups, new_conversation
@@ -18,6 +25,10 @@ from .state import conversation_groups, new_conversation
 
 def _provider_key(provider: str) -> str:
     return st.session_state.api_keys.get(provider, "")
+
+
+def count_api_request() -> None:
+    st.session_state.api_requests = st.session_state.get("api_requests", 0) + 1
 
 
 def _key_status_label() -> str:
@@ -120,7 +131,7 @@ def settings_dialog() -> None:
                     st.session_state.key_reject_reason = None
                 st.toast("Settings applied")
             except Exception as exc:
-                st.error(str(exc))
+                st.error(redact_secrets(str(exc)))
 
     with col_test:
         if st.button(
@@ -143,7 +154,9 @@ def settings_dialog() -> None:
         started = time.perf_counter()
         try:
             if provider == "openrouter":
+                count_api_request()
                 code, message = preflight_openrouter(test_key)
+                message = redact_secrets(message)
                 latency_ms = (time.perf_counter() - started) * 1000
                 if code == 200:
                     st.session_state.key_status = "verified"
@@ -162,9 +175,10 @@ def settings_dialog() -> None:
                 st.info(f"Preflight not available for {provider.title()} · {latency_ms:.0f} ms")
         except Exception as exc:
             latency_ms = (time.perf_counter() - started) * 1000
+            detail = redact_secrets(str(exc))
             st.session_state.key_status = "rejected"
-            st.session_state.key_reject_reason = str(exc)
-            st.error(f"Rejected · {latency_ms:.0f} ms · {html.escape(str(exc))}")
+            st.session_state.key_reject_reason = detail
+            st.error(f"Rejected · {latency_ms:.0f} ms · {html.escape(detail)}")
         finally:
             st.session_state.settings_testing = False
             st.rerun()
@@ -192,7 +206,7 @@ def settings_dialog() -> None:
             try:
                 st.session_state.api_keys["tavily"] = sanitize_key(tavily_key)
             except Exception as exc:
-                st.error(str(exc))
+                st.error(redact_secrets(str(exc)))
     st.markdown('</div>', unsafe_allow_html=True)
 
     st.markdown('<div class="ks-settings-section"><strong>Documents</strong>', unsafe_allow_html=True)
@@ -226,11 +240,15 @@ def settings_dialog() -> None:
         display = "set" if value is True else (str(value) if value else "not set")
         diag_items.append(f"{html.escape(name)}: {html.escape(display)}")
     st.caption(" · ".join(diag_items))
+    st.caption(f"Requests this session: {st.session_state.get('api_requests', 0)}")
     st.markdown('</div>', unsafe_allow_html=True)
 
     free_help = {
         "gemini": "Gemini free tier: no billing required. Get a key at Google AI Studio.",
-        "openrouter": "OpenRouter free models: openrouter/free. No billing for eligible usage.",
+        "openrouter": (
+            "OpenRouter free models: openrouter/free. Free tier allows 50 requests/day "
+            "without credits; wait for reset or use another provider."
+        ),
         "openai": "OpenAI requires a paid account or credits.",
     }
     st.markdown(
@@ -431,10 +449,17 @@ def render_sidebar() -> bool:
                     if document["state"] == "Indexing":
                         document["state"] = "Failed"
                 if isinstance(exc, StageError):
-                    hint = f" Hint: {exc.hint}" if exc.hint else ""
-                    st.error(f"{exc.stage} error: {exc}.{hint}")
+                    st.error(
+                        provider_error_summary(
+                            exc, exc.stage, provider, st.session_state.settings_model
+                        )
+                    )
                 else:
-                    st.error(f"index error: {exc}")
+                    st.error(
+                        provider_error_summary(
+                            exc, "index", provider, st.session_state.settings_model
+                        )
+                    )
 
         if st.session_state.documents:
             clear_col, _ = st.columns([1, 1])

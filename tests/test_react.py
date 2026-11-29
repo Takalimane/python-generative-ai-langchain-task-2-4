@@ -5,6 +5,7 @@ from __future__ import annotations
 import pytest
 
 from rag_agent_app.agent import REACT_SYSTEM_PROMPT
+from rag_agent_app.diagnostics import ProviderDailyLimitError
 from rag_agent_app.react import (
     FINAL_NUDGE,
     FINAL_TOKEN,
@@ -169,6 +170,67 @@ def test_action_input_uses_first_line_only_and_strips_wrappers():
     )
     assert step.action_input == "17*23"
     assert step.final_answer is None
+
+
+def test_leaked_markup_transcript_is_parsed_without_junk():
+    step = parse_react_step(
+        "Thought: read notes\n"
+        "Action: local_file_reader\n"
+        "Action Input: notes.txt</arg_value>Thought: stray thought"
+        "<tool_call>junk</tool_call>"
+    )
+    assert step.thought == "read notes"
+    assert step.action == "local_file_reader"
+    assert step.action_input == "notes.txt"
+    assert step.final_answer is None
+
+
+def test_web_prompt_prefers_authoritative_sources_and_urls():
+    assert "python.org" in REACT_SYSTEM_PROMPT
+    assert "cite the source URL in the Final Answer" in REACT_SYSTEM_PROMPT
+
+
+def test_daily_limit_stops_react_loop_without_retry():
+    class DailyLimitError(Exception):
+        status_code = 429
+
+        def __init__(self) -> None:
+            super().__init__("free-models-per-day")
+
+    class DailyModel:
+        def __init__(self) -> None:
+            self.calls = 0
+
+        def invoke(self, messages, stop=None):
+            self.calls += 1
+            raise DailyLimitError()
+
+    model = DailyModel()
+    loop = ReActLoop(model, {"calculator": lambda value: "4"}, "system", max_steps=6)
+    with pytest.raises(ProviderDailyLimitError):
+        loop.run("q")
+    assert model.calls == 1
+
+
+def test_request_counter_counts_each_model_call():
+    calls: list[int] = []
+
+    def count():
+        calls.append(1)
+
+    model = ScriptedModel([
+        "Thought: calc\nAction: calculator\nAction Input: 2+2",
+        f"{FINAL_TOKEN} 4",
+    ])
+    loop = ReActLoop(
+        model,
+        {"calculator": lambda value: "4"},
+        "system",
+        max_steps=2,
+        count_request=count,
+    )
+    assert loop.run("q") == "4"
+    assert len(calls) == 2
 
 
 def test_exact_openrouter_transcript_regression_prints_only_real_observations():

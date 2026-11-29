@@ -8,7 +8,12 @@ from dataclasses import dataclass
 from datetime import date
 from typing import Callable, Mapping, Sequence
 
-from .diagnostics import redact_secrets
+from .diagnostics import (
+    ProviderDailyLimitError,
+    is_openrouter_free_daily_limit,
+    openrouter_daily_limit_hint,
+    redact_secrets,
+)
 from .tools import run_tool
 
 
@@ -68,15 +73,22 @@ class ReactStep:
 
 
 _OBSERVATION_LINE = re.compile(r"^\s*Observation\s*:", re.IGNORECASE)
+_LEAKED_TAG = re.compile(r"</?[A-Za-z][A-Za-z0-9_.:-]*\s*/?>", re.IGNORECASE)
+_LATE_FIELD = re.compile(r"\b(?:Thought|Action Input|Action|Final Answer)\s*:", re.IGNORECASE)
+
+
+def strip_leaked_markup(text: str) -> str:
+    """Turn model-leaked XML-like tokens into field boundaries."""
+    return _LEAKED_TAG.sub("\n", str(text))
 
 
 def strip_model_invented_observations(text: str) -> str:
     """Discard anything from the first model-written Observation line onward."""
-    lines = str(text).splitlines()
+    lines = strip_leaked_markup(text).splitlines()
     for index, line in enumerate(lines):
         if _OBSERVATION_LINE.match(line):
             return "\n".join(lines[:index]).rstrip()
-    return str(text).strip()
+    return strip_leaked_markup(text).strip()
 
 
 _FILE_REFERENCE = re.compile(r"\b(?:read|open)\s+(?:the\s+)?[`\"']?([^\s,;]+)", re.IGNORECASE)
@@ -129,8 +141,10 @@ def _has_unsupported_failure_claim(
 
 
 def _clean_value(value: str) -> str:
-    """Clean a single-line field value."""
-    result = value.strip()
+    """Clean a single-line field value, cutting leaked tags and next fields."""
+    result = str(value).strip()
+    result = _LEAKED_TAG.sub("\n", result)
+    result = _LATE_FIELD.split(result, maxsplit=1)[0].strip()
     if result.startswith("```") and result.endswith("```"):
         result = re.sub(r"^```[a-zA-Z]*\s*|\s*```$", "", result).strip()
     result = result.splitlines()[0].strip() if result else ""
@@ -142,7 +156,7 @@ def _clean_value(value: str) -> str:
 
 def parse_react_step(text: str) -> ReactStep:
     """Parse one ReAct step, ignoring model-invented observations and extra lines."""
-    cleaned = strip_model_invented_observations(text)
+    cleaned = strip_model_invented_observations(strip_leaked_markup(text))
     if cleaned.startswith("```") and cleaned.endswith("```"):
         cleaned = re.sub(r"^```[a-zA-Z]*\s*|\s*```$", "", cleaned).strip()
     if not cleaned:
@@ -195,6 +209,7 @@ class ReActLoop:
         observation_chars: int = 400,
         tool_timeouts: Mapping[str, float] | None = None,
         today: str | None = None,
+        count_request: Callable[[], None] | None = None,
     ) -> None:
         self.model = model
         self.tools = tools
@@ -207,6 +222,7 @@ class ReActLoop:
             self.tool_timeouts.update(tool_timeouts)
         self.steps: list[StepRecord] = []
         self.today = today or date.today().isoformat()
+        self.count_request = count_request
 
     def _timeout_for(self, tool: str) -> float:
         aliases = {"web_search": "TOOL_TIMEOUT_WEB"}
@@ -223,10 +239,23 @@ class ReActLoop:
         invoke = getattr(self.model, "invoke", None)
         if invoke is None:
             raise RuntimeError("Model does not support invoke()")
+        attempted = False
         try:
-            response = invoke(list(messages), stop=list(STOP_SEQUENCES))
-        except TypeError:
-            response = invoke(list(messages))
+            try:
+                attempted = True
+                response = invoke(list(messages), stop=list(STOP_SEQUENCES))
+            except TypeError:
+                attempted = False
+                response = invoke(list(messages))
+            if self.count_request is not None:
+                self.count_request()
+        except Exception as exc:
+            if attempted or is_openrouter_free_daily_limit(exc):
+                if self.count_request is not None:
+                    self.count_request()
+            if is_openrouter_free_daily_limit(exc):
+                raise ProviderDailyLimitError(openrouter_daily_limit_hint(exc)) from exc
+            raise
         content = getattr(response, "content", response)
         if isinstance(content, list):
             return "".join(

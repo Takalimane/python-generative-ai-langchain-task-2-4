@@ -15,9 +15,10 @@ from .diagnostics import (
     ConfigError,
     StageError,
     configure_console_utf8,
-    friendly_error,
     install_redacting_logs,
+    provider_error_summary,
     redact_secrets,
+    write_run_report,
 )
 from .providers import EmbeddingBundle, build_chat_model, resolve_embeddings
 from .rag import (
@@ -62,6 +63,12 @@ def _add_common_options(parser: argparse.ArgumentParser, suppress: bool = False)
         action="store_true",
         default=default(False),
         help="print full retrieved passages after the answer",
+    )
+    parser.add_argument(
+        "--save",
+        metavar="PATH",
+        default=default(None),
+        help="write the redacted run to a UTF-8 Markdown file",
     )
 
 
@@ -108,15 +115,24 @@ def _embeddings(args: argparse.Namespace) -> EmbeddingBundle:
     )
 
 
-def _stage_failure(stage: str, exc: Exception, hint: str | None = None) -> int:
-    title, fallback_hint, _auth = friendly_error(exc)
-    detail = redact_secrets(str(exc)).strip().splitlines()
-    message = detail[0] if detail else title
-    print(f"{stage} error: {message}. Hint: {hint or fallback_hint}", file=sys.stderr)
+def _stage_failure(
+    stage: str,
+    exc: Exception,
+    config: AppConfig | None,
+    transcript: list[str],
+) -> int:
+    summary = provider_error_summary(
+        exc,
+        stage,
+        getattr(config, "provider", "unknown"),
+        getattr(config, "chat_model", "unknown"),
+    )
+    print(summary, file=sys.stderr)
+    transcript.append(summary)
     return 1
 
 
-def run_index(args: argparse.Namespace, bundle: EmbeddingBundle) -> int:
+def run_index(args: argparse.Namespace, bundle: EmbeddingBundle, emit) -> str:
     spec = bundle.spec
     reset_index_if_stale(args.index_dir, spec)
     index = DocumentIndex(
@@ -128,26 +144,27 @@ def run_index(args: argparse.Namespace, bundle: EmbeddingBundle) -> int:
     )
     count = index.load_files(args.paths)
     target = index.save(args.index_dir)
-    print(
+    message = (
         f"Indexed {count} chunks into {target} "
         f"(embeddings: {spec.backend}/{spec.model}, dimension: {spec.dimension})"
     )
-    return 0
+    emit(message)
+    return message
 
 
-def _ask(index: DocumentIndex, question: str, model, args: argparse.Namespace) -> str:
+def _ask(index: DocumentIndex, question: str, model, args: argparse.Namespace, emit) -> str:
     answer, documents = answer_from_index(
         index, question, model, k=args.top_k, max_distance=args.max_distance
     )
-    print(answer)
+    emit(answer)
     if getattr(args, "verbose", False) and documents:
-        print("Retrieved passages:")
+        emit("Retrieved passages:")
         for number, doc in enumerate(documents, start=1):
             location = str(
                 doc.metadata.get("location", doc.metadata.get("source", "unknown"))
             )
             passage = redact_secrets(safe_external_text(doc.page_content))
-            print(f"[{number}] {location}: {passage}")
+            emit(f"[{number}] {location}: {passage}")
     return answer
 
 
@@ -157,19 +174,43 @@ def main(argv: list[str] | None = None) -> int:
     install_redacting_logs()
     args = build_parser().parse_args(argv)
     stage = "embedding"
+    config: AppConfig | None = None
+    transcript: list[str] = []
+    questions: list[str] = []
+    answers: list[str] = []
+
+    def emit(message: str) -> None:
+        safe = redact_secrets(str(message))
+        print(safe)
+        transcript.append(safe)
+
+    def save_current() -> None:
+        if getattr(args, "save", None):
+            write_run_report(
+                args.save,
+                "RAG run",
+                config,
+                "\n".join(questions) or (args.command or "interactive chat"),
+                transcript,
+                "\n".join(answers),
+            )
+
     try:
         config = _config(args)
         bundle = _embeddings(args)
-        print(f"chat: {config.provider}/{config.chat_model} | embeddings: {bundle.spec.backend}")
+        emit(f"chat: {config.provider}/{config.chat_model} | embeddings: {bundle.spec.backend}")
 
         if args.command == "index":
-            return run_index(args, bundle)
+            questions.append("index " + " ".join(args.paths))
+            answers.append(run_index(args, bundle, emit))
+            save_current()
+            return 0
 
         stage = "retrieval"
         if not Path(args.index_dir).is_dir():
             raise StageError(
                 "retrieval",
-                f"Index directory not found: {args.index_dir}. {REBUILD_HINT}",
+                "Index directory not found.",
                 hint=REBUILD_HINT,
             )
         index = DocumentIndex.load(
@@ -179,33 +220,50 @@ def main(argv: list[str] | None = None) -> int:
         stage = "chat"
         model = build_chat_model(config)
         if args.command == "ask":
-            _ask(index, " ".join(args.question), model, args)
+            question = " ".join(args.question)
+            questions.append(question)
+            answers.append(_ask(index, question, model, args, emit))
+            save_current()
             return 0
 
-        print("RAG console. Type 'exit' or press Ctrl-C to quit.")
+        emit("RAG console. Type 'exit' or press Ctrl-C to quit.")
         while True:
             try:
                 question = input("Ask> ").strip()
             except (EOFError, KeyboardInterrupt):
-                print("Goodbye.")
+                emit("Goodbye.")
+                save_current()
                 return 0
             if question.lower() in {"exit", "quit", "q"}:
-                print("Goodbye.")
+                emit("Goodbye.")
+                save_current()
                 return 0
             if question:
                 stage = "chat"
-                _ask(index, question, model, args)
-        return 0
+                questions.append(question)
+                answers.append(_ask(index, question, model, args, emit))
+                save_current()
     except StageError as exc:
-        return _stage_failure(exc.stage, exc, exc.hint)
+        code = _stage_failure(exc.stage, exc, config, transcript)
+        save_current()
+        return code
     except ConfigError as exc:
-        return _stage_failure(stage, exc)
+        code = _stage_failure(stage, exc, config, transcript)
+        save_current()
+        return code
     except FileNotFoundError as exc:
-        return _stage_failure(
-            "retrieval", exc, "Check the document path or rebuild the index."
+        failure = StageError(
+            "retrieval",
+            "Document not found.",
+            hint="Check the document path or rebuild the index.",
         )
+        code = _stage_failure("retrieval", failure, config, transcript)
+        save_current()
+        return code
     except Exception as exc:
-        return _stage_failure(stage, exc)
+        code = _stage_failure(stage, exc, config, transcript)
+        save_current()
+        return code
 
 
 if __name__ == "__main__":
