@@ -5,6 +5,7 @@ from __future__ import annotations
 import os
 import re
 from dataclasses import dataclass
+from datetime import date
 from typing import Callable, Mapping, Sequence
 
 from .diagnostics import redact_secrets
@@ -127,6 +128,7 @@ class ReActLoop:
         tool_timeout: float = 5.0,
         observation_chars: int = 400,
         tool_timeouts: Mapping[str, float] | None = None,
+        today: str | None = None,
     ) -> None:
         self.model = model
         self.tools = tools
@@ -138,6 +140,7 @@ class ReActLoop:
         if tool_timeouts:
             self.tool_timeouts.update(tool_timeouts)
         self.steps: list[StepRecord] = []
+        self.today = today or date.today().isoformat()
 
     def _timeout_for(self, tool: str) -> float:
         aliases = {"web_search": "TOOL_TIMEOUT_WEB"}
@@ -190,8 +193,12 @@ class ReActLoop:
                 emit(text)
 
         safe_question = redact_secrets(str(question))
+        dated_prompt = (
+            f"{self.system_prompt}\n"
+            f"Current date (system clock): {self.today}. Use this year for searches."
+        )
         messages: list[dict] = [
-            {"role": "system", "content": self.system_prompt},
+            {"role": "system", "content": dated_prompt},
             {"role": "user", "content": f"Question: {safe_question}"},
         ]
         parse_errors = 0

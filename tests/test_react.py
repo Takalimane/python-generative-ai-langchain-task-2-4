@@ -279,6 +279,14 @@ def test_per_tool_timeouts_are_honoured(monkeypatch):
     ]
 
 
+def test_system_date_is_injected_from_system_clock_or_override():
+    model = ScriptedModel([f"{FINAL_TOKEN} ok"])
+    loop = ReActLoop(model, {}, "system", today="2026-11-29")
+    loop.run("q")
+    assert "2026-11-29" in model.seen[0][0]["content"]
+    assert "Current date (system clock)" in model.seen[0][0]["content"]
+
+
 def test_web_timeout_is_configurable_from_env(monkeypatch):
     import rag_agent_app.react as react
 
