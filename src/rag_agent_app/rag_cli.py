@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import sys
+from pathlib import Path
 
 from dotenv import load_dotenv
 
@@ -85,6 +86,8 @@ def main(argv: list[str] | None = None) -> int:
         if args.command == "index":
             return run_index(args, embeddings, config)
 
+        if not Path(args.index_dir).is_dir():
+            raise FileNotFoundError(f"index directory not found: {args.index_dir}")
         index = DocumentIndex.load(embeddings, args.index_dir)
         model = _chat_model(config)
         if args.command == "ask":

@@ -18,6 +18,7 @@ def sanitize_key(raw: str | None) -> str:
     value = raw.strip().strip('"').strip("'").strip()
     if value.lower().startswith("bearer "):
         value = value[7:].strip()
+    value = value.strip('"').strip("'").strip()
     if any(character.isspace() for character in value):
         raise ConfigError("API key contains whitespace")
     return value

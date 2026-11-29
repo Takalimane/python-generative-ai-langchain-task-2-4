@@ -35,6 +35,8 @@ class ReactStep:
 def parse_react_step(text: str) -> ReactStep:
     """Parse one ReAct step. Malformed steps become a retry-hint step."""
     cleaned = str(text).strip()
+    if cleaned.startswith("```") and cleaned.endswith("```"):
+        cleaned = re.sub(r"^```[a-zA-Z]*\s*|\s*```$", "", cleaned).strip()
     if not cleaned:
         return ReactStep(final_answer="")
     if cleaned.startswith(FINAL_TOKEN):
