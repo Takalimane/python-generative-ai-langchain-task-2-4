@@ -15,4 +15,5 @@ reports/
 *.log
 .DS_Store
 Thumbs.db
+checkpoint.md
 
