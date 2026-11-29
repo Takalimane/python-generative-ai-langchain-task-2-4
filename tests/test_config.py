@@ -32,6 +32,23 @@ class FakeEmbeddings(Embeddings):
         return list(self.vector)
 
 
+def _gemini_config() -> AppConfig:
+    return AppConfig(
+        provider="gemini",
+        chat_model="gemini-2.0-flash",
+        embedding_provider="gemini",
+        tavily_key=None,
+        gemini_key="AIza" + "9" * 30,
+    )
+
+
+@pytest.fixture(autouse=True)
+def fresh_embedding_state(monkeypatch):
+    monkeypatch.setattr(providers, "_PROBE_FAILURES", {})
+    monkeypatch.setattr(providers, "_FALLBACK_NOTICE_SHOWN", False)
+    monkeypatch.setattr(providers, "_LOCAL_NOTICE_SHOWN", False)
+
+
 def test_config_rejects_unknown_provider(monkeypatch):
     monkeypatch.setenv("AI_PROVIDER", "unknown")
     with pytest.raises(ValueError, match="AI_PROVIDER"):
@@ -88,6 +105,55 @@ def test_embeddings_default_to_auto_without_keys(monkeypatch):
     ):
         monkeypatch.delenv(name, raising=False)
     assert AppConfig.from_env().embedding_provider == "auto"
+
+
+def test_env_backend_local_takes_precedence(monkeypatch):
+    monkeypatch.setenv("EMBEDDINGS_BACKEND", "local")
+    monkeypatch.setenv("EMBEDDING_PROVIDER", "gemini")
+    assert AppConfig.from_env().embedding_provider == "local"
+
+
+def test_env_backend_local_skips_remote_probe(monkeypatch):
+    config = _gemini_config()
+    local = FakeEmbeddings([0.1, 0.2])
+    probed = []
+
+    def fake_build(selected, notice=None):
+        if selected.embedding_provider != "local":
+            probed.append(selected.embedding_provider)
+        return local
+
+    monkeypatch.setenv("EMBEDDINGS_BACKEND", "local")
+    monkeypatch.setattr(providers, "build_embeddings", fake_build)
+
+    bundle = resolve_embeddings(config, requested="gemini")
+
+    assert probed == []
+    assert bundle.embeddings is local
+    assert bundle.spec.backend == "local"
+
+
+def test_gemini_probe_failure_is_cached_and_notices_once(monkeypatch):
+    config = _gemini_config()
+    local = FakeEmbeddings([0.1, 0.2])
+    probes = []
+
+    def fake_build(selected, notice=None):
+        if selected.embedding_provider == "gemini":
+            probes.append("gemini")
+            return FakeEmbeddings(error=RuntimeError("429 quota exceeded"))
+        return local
+
+    monkeypatch.setattr(providers, "build_embeddings", fake_build)
+    notices: list[str] = []
+
+    first = resolve_embeddings(config, notice=notices.append)
+    second = resolve_embeddings(config, notice=notices.append)
+
+    assert probes == ["gemini"]
+    assert first.spec.backend == second.spec.backend == "local"
+    assert len(notices) == 1
+    assert "429" in notices[0]
 
 
 def test_explicit_embedding_key_is_required(monkeypatch):

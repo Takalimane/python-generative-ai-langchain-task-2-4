@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 import sys
 from dataclasses import dataclass, replace
 from typing import Callable
@@ -8,7 +9,7 @@ from langchain_core.embeddings import Embeddings
 from langchain_core.language_models.chat_models import BaseChatModel
 
 from .config import AppConfig
-from .diagnostics import ConfigError, redact_secrets, sanitize_key
+from .diagnostics import ConfigError, describe_key, redact_secrets, sanitize_key
 
 
 LOCAL_EMBEDDING_MODEL = "BAAI/bge-small-en-v1.5"
@@ -20,6 +21,8 @@ EMBEDDING_MODELS = {
 }
 DEFAULT_DIMENSIONS = {"gemini": 3072, "openai": 1536, "local": 384}
 _LOCAL_NOTICE_SHOWN = False
+_FALLBACK_NOTICE_SHOWN = False
+_PROBE_FAILURES: dict[tuple[str, tuple], str] = {}
 
 
 @dataclass(frozen=True)
@@ -201,6 +204,31 @@ def _is_embedding_unavailable(exc: Exception) -> bool:
     )
 
 
+def _probe_cache_key(config: AppConfig, backend: str) -> tuple[str, tuple]:
+    details = describe_key(_embedding_key(config, backend))
+    return (
+        backend,
+        (
+            details["length"],
+            details["prefix_ok"],
+            details["has_bearer_prefix"],
+            details["looks_like_other_provider"],
+        ),
+    )
+
+
+def _fallback_notice(
+    label: str, reason: str, notice: Callable[[str], None] | None
+) -> None:
+    global _FALLBACK_NOTICE_SHOWN
+    if _FALLBACK_NOTICE_SHOWN:
+        return
+    (notice or _print_notice)(
+        f"{label} embeddings unavailable ({reason}); using local embeddings."
+    )
+    _FALLBACK_NOTICE_SHOWN = True
+
+
 def _local_bundle(
     config: AppConfig,
     notice: Callable[[str], None] | None,
@@ -224,7 +252,8 @@ def resolve_embeddings(
     requested: str | None = None,
     notice: Callable[[str], None] | None = None,
 ) -> EmbeddingBundle:
-    raw_choice = requested if requested is not None else config.embedding_provider
+    env_backend = os.getenv("EMBEDDINGS_BACKEND")
+    raw_choice = env_backend or requested or config.embedding_provider
     choice = str(raw_choice or "auto").strip().lower()
     if choice not in {"auto", "gemini", "openai", "local"}:
         raise ConfigError("Embeddings must be 'auto', 'gemini', 'openai' or 'local'")
@@ -248,6 +277,12 @@ def resolve_embeddings(
             return _local_bundle(config, notice)
         raise ConfigError(f"{label} API key is required for embeddings")
 
+    cache_key = _probe_cache_key(config, choice)
+    cached_reason = _PROBE_FAILURES.get(cache_key)
+    if cached_reason is not None:
+        _fallback_notice(label, cached_reason, notice)
+        return _local_bundle(config, notice)
+
     embeddings = build_embeddings(replace(config, embedding_provider=choice), notice=notice)
     try:
         dimension = probe_embeddings(embeddings)
@@ -256,12 +291,12 @@ def resolve_embeddings(
             raise ConfigError(
                 f"{label} embedding probe failed: {_short_reason(exc)}"
             ) from exc
-        (notice or _print_notice)(
-            f"{label} embeddings unavailable ({_short_reason(exc)}); "
-            "using local embeddings."
-        )
+        reason = _short_reason(exc)
+        _PROBE_FAILURES[cache_key] = reason
+        _fallback_notice(label, reason, notice)
         return _local_bundle(config, notice)
 
+    _PROBE_FAILURES.pop(cache_key, None)
     return EmbeddingBundle(
         embeddings=embeddings,
         spec=EmbeddingSpec(choice, EMBEDDING_MODELS[choice], dimension),
