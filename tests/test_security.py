@@ -203,13 +203,15 @@ def test_ui_redaction_matches_diagnostics():
     assert secret not in redact_text(secret)
 
 
-def test_format_answer_appends_locations_and_preserves_abstention():
+def test_format_answer_uses_only_cited_locations_and_preserves_abstention():
     docs = [
         Document(page_content="x", metadata={"location": "sample.pdf, p.1"}),
         Document(page_content="y", metadata={"location": "sample.pdf, p.2"}),
     ]
-    result = format_answer("The answer is 42.", docs)
-    assert result.endswith("Sources: sample.pdf, p.1; sample.pdf, p.2")
+    result = format_answer("The answer is 42 [1].", docs)
+    assert result == "The answer is 42 [1].\nSources: sample.pdf, p.1"
+    assert "p.2" not in result
+    assert format_answer("No citation.", docs) == "No citation."
     assert format_answer(NOT_FOUND_MESSAGE, docs) == NOT_FOUND_MESSAGE
 
 

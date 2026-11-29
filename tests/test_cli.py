@@ -48,7 +48,12 @@ def _patch_rag(monkeypatch, backend: str = "local", config: AppConfig | None = N
     monkeypatch.setattr(
         rag_cli,
         "build_chat_model",
-        lambda cfg: FakeListChatModel(responses=["Aurora studies coastal weather [1]."]),
+        lambda cfg: FakeListChatModel(
+            responses=[
+                "Aurora studies coastal weather [1].",
+                "Aurora studies coastal weather [1].",
+            ]
+        ),
     )
 
 
@@ -70,7 +75,7 @@ def test_rag_cli_help_exposes_provider_and_embedding_flags(capsys):
     except SystemExit as exc:
         assert exc.code == 0
     output = capsys.readouterr().out
-    for flag in ("--provider", "--model", "--embeddings", "--max-distance"):
+    for flag in ("--provider", "--model", "--embeddings", "--max-distance", "--verbose"):
         assert flag in output
 
 
@@ -195,6 +200,24 @@ def test_rag_cli_index_and_ask_with_fakes(monkeypatch, capsys, tmp_path):
     assert output.splitlines()[0] == "chat: gemini/gemini-2.0-flash | embeddings: local"
     assert "Aurora studies coastal weather" in output
     assert "Sources: notes.txt, chunk 1" in output
+    assert "Retrieved passages:" not in output
+
+
+def test_rag_cli_verbose_shows_full_passages(monkeypatch, capsys, tmp_path):
+    _patch_rag(monkeypatch)
+    directory = str(tmp_path / "index")
+    document = tmp_path / "notes.txt"
+    document.write_text("Aurora studies coastal weather and shorebirds.", encoding="utf-8")
+    assert rag_cli.main(["--index-dir", directory, "index", str(document)]) == 0
+    capsys.readouterr()
+
+    assert rag_cli.main(
+        ["--index-dir", directory, "ask", "What is Aurora?", "--verbose"]
+    ) == 0
+
+    output = capsys.readouterr().out
+    assert "Retrieved passages:" in output
+    assert "[1] notes.txt, chunk 1:" in output
 
 
 def test_rag_cli_missing_index_exits_cleanly(monkeypatch, capsys, tmp_path):

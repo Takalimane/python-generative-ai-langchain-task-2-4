@@ -9,6 +9,7 @@ from pathlib import Path
 
 from dotenv import load_dotenv
 
+from . import safe_external_text
 from .config import AppConfig
 from .diagnostics import (
     ConfigError,
@@ -55,6 +56,12 @@ def _add_common_options(parser: argparse.ArgumentParser, suppress: bool = False)
         choices=["auto", "gemini", "openai", "local"],
         default=default(None),
         help="embedding backend (default: local unless a keyed backend probes successfully)",
+    )
+    parser.add_argument(
+        "--verbose",
+        action="store_true",
+        default=default(False),
+        help="print full retrieved passages after the answer",
     )
 
 
@@ -133,11 +140,14 @@ def _ask(index: DocumentIndex, question: str, model, args: argparse.Namespace) -
         index, question, model, k=args.top_k, max_distance=args.max_distance
     )
     print(answer)
-    if documents:
-        print("Retrieved passages: " + ", ".join(
-            str(doc.metadata.get("location", doc.metadata.get("source", "unknown")))
-            for doc in documents
-        ))
+    if getattr(args, "verbose", False) and documents:
+        print("Retrieved passages:")
+        for number, doc in enumerate(documents, start=1):
+            location = str(
+                doc.metadata.get("location", doc.metadata.get("source", "unknown"))
+            )
+            passage = redact_secrets(safe_external_text(doc.page_content))
+            print(f"[{number}] {location}: {passage}")
     return answer
 
 

@@ -271,21 +271,24 @@ def build_rag_chain(index: DocumentIndex, chat_model, k: int = 4, max_distance: 
 
 
 def format_answer(answer: str, documents: list[Document]) -> str:
-    """Ensure grounded answers end with exact filename/page citations."""
+    """Append one Sources line containing only documents cited by the answer."""
     cleaned = redact_secrets(answer).strip()
+    if re.search(r"(?:^|\n)Sources:\s", cleaned):
+        cleaned = re.sub(r"(?:^|\n)Sources:\s.*", "", cleaned).strip()
     if cleaned == NOT_FOUND_MESSAGE:
         return cleaned
+    cited = {int(number) for number in re.findall(r"\[(\d+)\]", cleaned)}
     locations = []
-    for doc in documents:
+    for number in sorted(cited):
+        if not 1 <= number <= len(documents):
+            continue
+        doc = documents[number - 1]
         location = str(doc.metadata.get("location", doc.metadata.get("source", "unknown")))
         if location not in locations:
             locations.append(location)
     if not locations:
-        return NOT_FOUND_MESSAGE
-    citation_line = "Sources: " + "; ".join(locations)
-    if re.search(r"(?:^|\n)Sources:\s", cleaned):
-        cleaned = re.sub(r"(?:^|\n)Sources:\s.*", "", cleaned).strip()
-    return f"{cleaned}\n{citation_line}"
+        return cleaned
+    return f"{cleaned}\nSources: " + "; ".join(locations)
 
 
 def answer_from_index(
