@@ -12,7 +12,7 @@ Combined internship submission for **Tasks 2, 3 and 4**. All providers used are 
 | Deliverable: **console AI agent** autonomously choosing/invoking tools for compound queries, showing **Thought / Action / Action Input / Observation → Final Answer** | `src/rag_agent_app/react.py`, `src/rag_agent_app/agent_cli.py`, `scripts/run_agent.py`, `examples/agent_queries.md`, `docs/agent_transcript.md` | `tests/test_react.py`, `tests/test_agent_tools.py::test_compound_query_selects_three_tools_in_order`, `tests/test_cli.py::test_agent_cli_one_shot_with_scripted_model` |
 | Robustness: stop sequences, invented-observation stripping, first-line parsing, repeat guard, partial answers, retry, timeout, redaction | `src/rag_agent_app/react.py`, `src/rag_agent_app/tools.py::run_tool` | `tests/test_react.py::test_exact_openrouter_transcript_regression_prints_only_real_observations`, `test_repeated_identical_tool_call_nudges_without_calling_twice`, `test_step_limit_returns_best_partial_answer`, `test_tool_timeout_returns_graceful_error` |
 | **Task 4:** Streamlit UI with streaming tokens, chat history, clear session-state management (`st.chat_message`, `st.chat_input`, `st.session_state`) | `app.py`, `src/rag_agent_app/ui/state.py`, `src/rag_agent_app/ui/chat.py` | `tests/test_phase3_ui.py`, `tests/test_ui.py`, `scripts/verify_ui_live.py` |
-| Deliverable: interactive local browser app with real-time streaming (`st.write_stream`) | `app.py` (`stream_answer`, `stream_agent`), `docs/screenshots/phase4-*.png` | `tests/test_phase3_ui.py::test_apptest_streaming_answer`, live Playwright run |
+| Deliverable: interactive local browser app with real-time streaming (`st.write_stream`) | `app.py` (`stream_answer`, `stream_agent`), `docs/screenshots/01-*.png` … `08-*.png` | `tests/test_phase3_ui.py::test_apptest_streaming_answer`, `tests/test_screenshots.py`, offline Playwright run |
 
 ## Quick start
 
@@ -108,7 +108,7 @@ streamlit run app.py
 
 Upload a PDF/TXT/MD/CSV in the sidebar, click **Index**, then ask questions. Sources appear in the right panel; tokens stream progressively; history survives reruns via `st.session_state`. The app runs either the RAG path (when an index exists) or the agent path (with ReAct fallback when the model rejects tools). Settings → Diagnostics shows **Requests this session**; OpenRouter **Test connection** uses only the free `GET /api/v1/key` check, never a completion.
 
-Screenshots (1440×900 and 390×844, light/dark): `docs/screenshots/phase4-*.png`.
+Screenshots: [`docs/screenshots/`](docs/screenshots/) contains 11 distinct offline demo states/themes: `01-onboarding-1440-light/dark`, `02-chat-answer-citations-1440-light/dark`, `03-tool-timeline-1440-light`, `04-error-card-1440-light`, `05-settings-dialog-1440-light`, `06-sources-panel-1440-light`, `07-mobile-390-chat-light/dark`, and `08-mobile-390-sidebar-open-light`. Regenerate with `python scripts/screenshots.py`: it starts an isolated `KS_DEMO=1` server, uses fake chat/local demo embeddings only, needs no keys, and fails on duplicate hashes, blank images, weak light/dark contrast, unexpected Streamlit errors, or missing state markers. The flag is off by default; `?demo_state=...` is refused unless `KS_DEMO=1`.
 
 ### Real-run evidence
 
@@ -142,3 +142,4 @@ python -m rag_agent_app.rag_cli ask "What is the purpose of the Aurora project?"
 - Dynamic HTML is escaped; tool observations and logs are redacted; no raw tracebacks are rendered.
 - The file reader is sandboxed to `workspace/`; calculator is AST-based with length/exponent caps.
 - `scripts/scan_secrets.py` checks editable project files for OpenRouter/OpenAI/Gemini keys and private-key headers; local `.env*` files are ignored.
+- Demo fakes require explicit `KS_DEMO=1` and never save to real index paths; normal runs with the flag unset refuse `?demo_state=...` requests.

@@ -21,7 +21,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-test = ["pytest>=8,<9"]
+test = ["pytest>=8,<9", "pillow>=10,<14"]
 local-embeddings = ["fastembed>=0.7,<1"]
 
 [tool.setuptools.packages.find]
