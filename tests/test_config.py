@@ -1,4 +1,6 @@
 from pathlib import Path
+from types import SimpleNamespace
+import sys
 
 import pytest
 from langchain_core.embeddings import Embeddings
@@ -11,6 +13,7 @@ from rag_agent_app.providers import (
     EMBEDDING_MODELS,
     EmbeddingBundle,
     EmbeddingSpec,
+    FastEmbedEmbeddings,
     build_chat_model,
     resolve_embeddings,
 )
@@ -30,6 +33,20 @@ class FakeEmbeddings(Embeddings):
         if self.error:
             raise self.error
         return list(self.vector)
+
+
+class FakeTextEmbedding:
+    def __init__(self, model_name: str, **kwargs):
+        self.model_name = model_name
+
+    def embed(self, texts):
+        return [[0.1] * 384 for _ in texts]
+
+
+def _patch_fastembed(monkeypatch):
+    monkeypatch.setitem(
+        sys.modules, "fastembed", SimpleNamespace(TextEmbedding=FakeTextEmbedding)
+    )
 
 
 def _gemini_config() -> AppConfig:
@@ -227,6 +244,35 @@ def test_local_spec_is_reported_without_instantiating_model(monkeypatch):
 
     assert bundle.embeddings is local
     assert bundle.spec == EmbeddingSpec("local", EMBEDDING_MODELS["local"], 384)
+
+
+def test_download_notice_is_printed_once_on_cache_miss(monkeypatch):
+    _patch_fastembed(monkeypatch)
+    monkeypatch.setattr(providers, "_local_model_is_cached", lambda name: False)
+    notices: list[str] = []
+
+    first = FastEmbedEmbeddings(notice=notices.append)
+    second = FastEmbedEmbeddings(notice=notices.append)
+
+    assert len(notices) == 1
+    assert "Downloading local embedding model" in notices[0]
+    assert first.dimension == second.dimension == 384
+
+
+def test_cached_model_does_not_print_download_notice(monkeypatch):
+    _patch_fastembed(monkeypatch)
+    monkeypatch.setattr(providers, "_local_model_is_cached", lambda name: True)
+    notices: list[str] = []
+
+    FastEmbedEmbeddings(notice=notices.append)
+
+    assert notices == []
+
+
+def test_cache_detection_requires_model_files(tmp_path, monkeypatch):
+    monkeypatch.setenv("FASTEMBED_CACHE_PATH", str(tmp_path))
+
+    assert providers._local_model_is_cached("BAAI/bge-small-en-v1.5") is False
 
 
 def test_non_test_code_has_no_placeholder_embedding_backend():

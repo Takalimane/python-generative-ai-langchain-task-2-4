@@ -1,8 +1,11 @@
 from __future__ import annotations
 
+import json
 import os
 import sys
+import tempfile
 from dataclasses import dataclass, replace
+from pathlib import Path
 from typing import Callable
 
 from langchain_core.embeddings import Embeddings
@@ -57,6 +60,67 @@ def _print_notice(message: str) -> None:
     print(message, file=sys.stderr)
 
 
+def _cache_directory() -> Path:
+    configured = os.getenv("FASTEMBED_CACHE_PATH")
+    return Path(configured) if configured else Path(tempfile.gettempdir()) / "fastembed_cache"
+
+
+def _local_model_is_cached(model_name: str) -> bool:
+    try:
+        from fastembed import TextEmbedding
+        from huggingface_hub.file_download import repo_folder_name
+
+        description = next(
+            model
+            for model in TextEmbedding.list_supported_models()
+            if model["model"].lower() == model_name.lower()
+        )
+        hf_source = (description.get("sources") or {}).get("hf")
+        if not hf_source:
+            return False
+        folder = repo_folder_name(repo_id=hf_source, repo_type="model")
+        root = _cache_directory() / folder
+        snapshots = root / "snapshots"
+        if not snapshots.is_dir():
+            return False
+        required = {
+            "config.json",
+            "tokenizer.json",
+            "tokenizer_config.json",
+            "special_tokens_map.json",
+            description["model_file"],
+            *description.get("additional_files", []),
+        }
+        metadata_path = root / TextEmbedding.METADATA_FILE
+        metadata = None
+        if metadata_path.is_file():
+            metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
+        for snapshot in snapshots.iterdir():
+            if not snapshot.is_dir():
+                continue
+            if metadata:
+                records = {}
+                for relative, record in metadata.items():
+                    parts = relative.replace("\\", "/").split("/")
+                    if len(parts) >= 3 and parts[0] == "snapshots" and parts[1] == snapshot.name:
+                        records["/".join(parts[2:])] = record
+                if not all(name in records for name in required):
+                    continue
+                valid = True
+                for relative, record in records.items():
+                    candidate = snapshot.joinpath(*relative.split("/"))
+                    if not candidate.is_file() or candidate.stat().st_size != record.get("size"):
+                        valid = False
+                        break
+                if valid:
+                    return True
+            elif all((snapshot / name).is_file() for name in required):
+                return True
+        return False
+    except Exception:
+        return False
+
+
 class FastEmbedEmbeddings(Embeddings):
     def __init__(
         self,
@@ -72,12 +136,13 @@ class FastEmbedEmbeddings(Embeddings):
             ) from exc
 
         if not _LOCAL_NOTICE_SHOWN:
-            size_mb = round(LOCAL_EMBEDDING_SIZE_GB * 1024)
-            message = (
-                f"Downloading local embedding model {model_name} (~{size_mb} MB) once; "
-                "it is cached afterwards."
-            )
-            (notice or _print_notice)(message)
+            if not _local_model_is_cached(model_name):
+                size_mb = round(LOCAL_EMBEDDING_SIZE_GB * 1024)
+                message = (
+                    f"Downloading local embedding model {model_name} (~{size_mb} MB) once; "
+                    "it is cached afterwards."
+                )
+                (notice or _print_notice)(message)
             _LOCAL_NOTICE_SHOWN = True
 
         self.model_name = model_name
