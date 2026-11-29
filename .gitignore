@@ -8,4 +8,11 @@ data/
 *.faiss
 *.pkl
 *.egg-info/
+.env.*
+!.env.example
+agent-runs/
+reports/
+*.log
+.DS_Store
+Thumbs.db
 
