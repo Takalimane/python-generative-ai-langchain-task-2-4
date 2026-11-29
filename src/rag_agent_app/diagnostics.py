@@ -4,6 +4,7 @@ import hashlib
 import logging
 import os
 import re
+import sys
 import warnings
 from urllib.parse import urlparse
 import httpx
@@ -94,6 +95,16 @@ class RedactingFilter(logging.Filter):
         record.msg = message
         record.args = ()
         return True
+
+
+def configure_console_utf8() -> None:
+    for stream in (sys.stdout, sys.stderr):
+        reconfigure = getattr(stream, "reconfigure", None)
+        if reconfigure is not None:
+            try:
+                reconfigure(encoding="utf-8")
+            except (ValueError, OSError):
+                pass
 
 
 def suppress_third_party_warnings() -> None:

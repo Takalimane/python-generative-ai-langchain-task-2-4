@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+import sys
 import warnings
 
 import pytest
@@ -12,6 +13,7 @@ from langchain_core.embeddings import Embeddings
 
 from rag_agent_app.config import AppConfig
 from rag_agent_app.diagnostics import (
+    configure_console_utf8,
     describe_key,
     install_redacting_logs,
     redact_secrets,
@@ -145,6 +147,22 @@ def test_file_reader_missing_file_lists_available_files(tmp_path, monkeypatch):
     assert "Available files:" in message
     assert "notes.txt" in message
     assert "README.txt" in message
+
+
+def test_configure_console_utf8_reconfigures_streams(monkeypatch):
+    class Stream:
+        def __init__(self):
+            self.calls: list[dict] = []
+
+        def reconfigure(self, **kwargs):
+            self.calls.append(kwargs)
+
+    out, err = Stream(), Stream()
+    monkeypatch.setattr(sys, "stdout", out)
+    monkeypatch.setattr(sys, "stderr", err)
+    configure_console_utf8()
+    assert out.calls == [{"encoding": "utf-8"}]
+    assert err.calls == [{"encoding": "utf-8"}]
 
 
 def test_install_redacting_logs_suppresses_tavily_deprecation():

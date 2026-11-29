@@ -10,7 +10,13 @@ from dotenv import load_dotenv
 
 from .agent import build_agent, build_react_loop
 from .config import AppConfig
-from .diagnostics import ConfigError, friendly_error, install_redacting_logs, sanitize_key
+from .diagnostics import (
+    ConfigError,
+    configure_console_utf8,
+    friendly_error,
+    install_redacting_logs,
+    sanitize_key,
+)
 from .providers import build_chat_model
 
 
@@ -151,6 +157,7 @@ def answer_question(args: argparse.Namespace, question: str, printer: Printer) -
 
 
 def main(argv: list[str] | None = None) -> int:
+    configure_console_utf8()
     load_dotenv()
     install_redacting_logs()
     args = build_parser().parse_args(argv)

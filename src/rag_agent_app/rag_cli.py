@@ -9,7 +9,7 @@ from pathlib import Path
 from dotenv import load_dotenv
 
 from .config import AppConfig
-from .diagnostics import ConfigError, install_redacting_logs
+from .diagnostics import ConfigError, configure_console_utf8, install_redacting_logs
 from .providers import build_chat_model, build_embeddings
 from .rag import INDEX_DIR, DocumentIndex, answer_from_index
 
@@ -78,6 +78,7 @@ def _ask(index: DocumentIndex, question: str, model, args: argparse.Namespace) -
 
 
 def main(argv: list[str] | None = None) -> int:
+    configure_console_utf8()
     load_dotenv()
     install_redacting_logs()
     args = build_parser().parse_args(argv)
