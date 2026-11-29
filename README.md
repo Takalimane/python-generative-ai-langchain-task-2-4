@@ -52,6 +52,8 @@ GEMINI_API_KEY=your_gemini_key
 EMBEDDING_PROVIDER=auto
 ```
 
+OpenRouter free models allow **50 requests/day without credits**. When the daily limit is hit, the app prints only the stage, provider/model, status `429`, and a one-line reset hint from `X-RateLimit-Reset`; it does not retry or print provider error bodies. To lower usage: use local embeddings, prefer Gemini for chat, keep ReAct at 6 steps or fewer (`--max-steps 3`), avoid repeated chat turns, and rely on the Settings **Test connection** free `GET /api/v1/key` check (no completion). Adding credits is **NOT required**; wait for reset or use another provider.
+
 ### Web search
 
 `ddgs` is keyless and is the default web backend. Add `TAVILY_API_KEY` to use `langchain-tavily` instead.
@@ -72,7 +74,7 @@ python -m rag_agent_app.rag_cli ask "What is the purpose of the Aurora project?"
 python -m rag_agent_app.rag_cli chat
 ```
 
-Options work before or after the subcommand: `--chunk-size`, `--chunk-overlap`, `--batch-size`, `--top-k`, `--index-dir`, `--max-distance`, `--provider`, `--model`, and `--embeddings auto|local|gemini|openai`. The first output line shows `chat: <provider>/<model> | embeddings: <backend>`. The FAISS index persists in `data/index/` with `embedding.json` metadata; asking with a different backend refuses until `rag_cli index ...` rebuilds it.
+Options work before or after the subcommand: `--chunk-size`, `--chunk-overlap`, `--batch-size`, `--top-k`, `--index-dir`, `--max-distance`, `--provider`, `--model`, `--embeddings auto|local|gemini|openai`, `--verbose`, and `--save PATH`. `--save` writes a redacted UTF-8 Markdown report with the same structure as the agent report. The first output line shows `chat: <provider>/<model> | embeddings: <backend>`. The FAISS index persists in `data/index/` with `embedding.json` metadata; asking with a different backend refuses until `rag_cli index ...` rebuilds it.
 
 **Why FAISS?** It is explicitly permitted by the task, runs locally, has no hosted service or extra key, and is already a pinned dependency. For Chroma, replace `FAISS.from_embeddings`/`FAISS.load_local` in `rag.py` with `Chroma.from_embeddings`/`Chroma.load_local`; the splitter, prompt, and citation logic are unchanged.
 
@@ -92,7 +94,7 @@ python -m rag_agent_app.agent_cli --mode tools --model gemini-2.0-flash --max-st
 python scripts/run_agent.py --ask "what is 15*2"
 ```
 
-Default mode is a self-contained text ReAct loop (no LangChain Hub/network prompt dependency), so it works even when the model lacks native tool calling. It passes stop sequences where supported and always strips model-invented `Observation:` lines. `--mode tools` uses `create_tool_calling_agent`. Flags: `--ask`, `--provider`, `--model`, `--max-steps` (default 8), `--mode`, `--no-color`.
+Default mode is a self-contained text ReAct loop (no LangChain Hub/network prompt dependency), so it works even when the model lacks native tool calling. It passes stop sequences where supported, strips model-invented `Observation:` lines, and ignores leaked markup such as `</arg_value>`/`<tool_call>`. `--mode tools` uses `create_tool_calling_agent`. Flags: `--ask`, `--provider`, `--model`, `--max-steps` (default 6 to conserve free quota), `--mode`, `--no-color`. Web prompts prefer authoritative sources such as `python.org` and ask for source URLs in the final answer.
 
 Use `--save PATH` instead of `Tee-Object`: it writes a UTF-8 Markdown report containing the timestamp, provider/model, question, every Thought/Action/Action Input/Observation line, and the Final Answer. API keys and `user_id` fields are redacted before writing.
 
@@ -104,9 +106,19 @@ A real, redacted, fully offline transcript is saved at [`docs/agent_transcript.m
 streamlit run app.py
 ```
 
-Upload a PDF/TXT/MD/CSV in the sidebar, click **Index**, then ask questions. Sources appear in the right panel; tokens stream progressively; history survives reruns via `st.session_state`. The app runs either the RAG path (when an index exists) or the agent path (with ReAct fallback when the model rejects tools).
+Upload a PDF/TXT/MD/CSV in the sidebar, click **Index**, then ask questions. Sources appear in the right panel; tokens stream progressively; history survives reruns via `st.session_state`. The app runs either the RAG path (when an index exists) or the agent path (with ReAct fallback when the model rejects tools). Settings → Diagnostics shows **Requests this session**; OpenRouter **Test connection** uses only the free `GET /api/v1/key` check, never a completion.
 
 Screenshots (1440×900 and 390×844, light/dark): `docs/screenshots/phase4-*.png`.
+
+### Real-run evidence
+
+`docs/real_run_agent.md` and `docs/real_run_rag.md` are **to be generated** after the OpenRouter daily reset; they are not committed yet.
+
+```powershell
+python -m rag_agent_app.agent_cli --ask "Search the latest stable Python version, compute how many days since 3.12 was released, then read workspace/notes.txt and summarise it." --save docs/real_run_agent.md --no-color
+python -m rag_agent_app.rag_cli index examples/sample.pdf
+python -m rag_agent_app.rag_cli ask "What is the purpose of the Aurora project?" --save docs/real_run_rag.md
+```
 
 ## Troubleshooting
 
@@ -115,7 +127,7 @@ Screenshots (1440×900 and 390×844, light/dark): `docs/screenshots/phase4-*.png
 | **401 Missing Authentication header** | Earlier code passed `api_key=` to `ChatOpenAI`; in LangChain 0.3 the effective field is `openai_api_key`. Fixed in `providers.py` together with `HTTP-Referer`/`X-Title` headers. Run `python scripts/smoke_openrouter.py` — it prints only `describe_key` flags, never the key. Check for quotes, `Bearer` prefix, internal whitespace, or a key from the wrong provider. |
 | **402** | Free model/account needs credits. Choose another model or switch to Gemini. |
 | **404** | Wrong model id or endpoint. Check `OPENROUTER_MODEL`/`GEMINI_MODEL`. |
-| **429** | Free-tier quota/rate limit. RAG embedding batches back off automatically; wait and retry chat calls. |
+| **429** | Free-tier quota/rate limit. Generic 429s back off for embeddings; chat calls wait and retry manually. If the hint says `OpenRouter free daily limit reached`, the app stops immediately (no retry/loop) and shows the local reset time from `X-RateLimit-Reset`. Wait for reset or use another provider; credits are not required. |
 | **Stale env var** | Restart the terminal/Streamlit after editing `.env`; `load_dotenv()` runs once at startup. Keys entered in Settings live in `st.session_state`, not `os.environ`. |
 | **Proxy / network** | `HTTP_PROXY`/`HTTPS_PROXY`/`ALL_PROXY` hosts are shown (not values) in Settings → Diagnostics. |
 | **No tool calling** | Use the default `--mode react`; the Streamlit UI also falls back to the same ReAct core automatically. |
@@ -126,6 +138,7 @@ Screenshots (1440×900 and 390×844, light/dark): `docs/screenshots/phase4-*.png
 ## Safety
 
 - Keys stay in `st.session_state` (UI) or environment variables (console); never logged, printed, or committed.
+- Provider error output shows only stage, provider/model, status code, and one-line hint; raw provider bodies, `user_id`/other IDs, metadata, and headers are redacted in CLIs, Streamlit, logs, and `--save` reports.
 - Dynamic HTML is escaped; tool observations and logs are redacted; no raw tracebacks are rendered.
 - The file reader is sandboxed to `workspace/`; calculator is AST-based with length/exponent caps.
 - `scripts/scan_secrets.py` checks editable project files for OpenRouter/OpenAI/Gemini keys and private-key headers; local `.env*` files are ignored.

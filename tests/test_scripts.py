@@ -69,6 +69,16 @@ def test_required_local_artifacts_are_ignored():
     assert {".agents/", ".claude/", ".venv/", "data/", ".env", "checkpoint.md"} <= entries
 
 
+def test_real_run_docs_are_only_listed_as_to_be_generated():
+    readme = (ROOT / "README.md").read_text(encoding="utf-8").lower()
+    assert "docs/real_run_agent.md" in readme
+    assert "docs/real_run_rag.md" in readme
+    assert "to be generated" in readme
+    assert "adding credits is **not required**".lower() in readme
+    assert not (ROOT / "docs" / "real_run_agent.md").exists()
+    assert not (ROOT / "docs" / "real_run_rag.md").exists()
+
+
 def test_agent_transcript_is_labeled_as_offline_fake_demo():
     text = (ROOT / "docs" / "agent_transcript.md").read_text(encoding="utf-8").lower()
     assert "offline demo" in text
