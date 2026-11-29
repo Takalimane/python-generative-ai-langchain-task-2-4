@@ -1,7 +1,11 @@
 from __future__ import annotations
 
 import importlib.util
+import logging
 from pathlib import Path
+import warnings
+
+from langchain_community.document_loaders import PyPDFLoader
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -36,6 +40,24 @@ def test_secret_scan_ignores_local_env_and_placeholders(tmp_path):
         encoding="utf-8",
     )
     assert scan.scan_directory(tmp_path) == []
+
+
+def test_generated_sample_pdf_loads_without_warnings(tmp_path, caplog):
+    generator = load_script("generate_sample_pdf")
+    data = generator.build_pdf()
+    committed = ROOT / "examples" / "sample.pdf"
+    assert committed.read_bytes() == data
+
+    target = tmp_path / "sample.pdf"
+    target.write_bytes(data)
+    caplog.set_level(logging.WARNING, logger="pypdf")
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        documents = PyPDFLoader(str(target)).load()
+
+    assert len(documents) == 3
+    assert not caplog.records
+    assert not caught
 
 
 def test_preflight_all_runs_secret_scan_before_tests(monkeypatch, capsys):

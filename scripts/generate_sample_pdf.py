@@ -47,6 +47,21 @@ def _escape(text: str) -> str:
     return text.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
 
 
+def _validate_startxref(data: bytes) -> None:
+    marker = data.rfind(b"startxref")
+    if marker < 0:
+        raise ValueError("Generated PDF is missing startxref")
+    pointer_text = data[marker + len(b"startxref") :].lstrip().splitlines()[0].strip()
+    pointer = int(pointer_text)
+    if (
+        pointer <= 0
+        or pointer >= len(data)
+        or data[pointer : pointer + len(b"xref")] != b"xref"
+        or data[pointer - 1 : pointer] not in {b"\n", b"\r", b" ", b"\t"}
+    ):
+        raise ValueError(f"Generated PDF has an incorrect startxref pointer: {pointer}")
+
+
 def build_pdf() -> bytes:
     objects: list[bytes] = []
 
@@ -97,7 +112,9 @@ def build_pdf() -> bytes:
         f"trailer\n<< /Size {len(objects) + 1} /Root {catalog_id} 0 R >>\n"
         f"startxref\n{xref_offset}\n%%EOF\n".encode("ascii")
     )
-    return bytes(output)
+    result = bytes(output)
+    _validate_startxref(result)
+    return result
 
 
 if __name__ == "__main__":
