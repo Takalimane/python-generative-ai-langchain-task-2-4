@@ -60,6 +60,25 @@ def test_generated_sample_pdf_loads_without_warnings(tmp_path, caplog):
     assert not caught
 
 
+def test_required_local_artifacts_are_ignored():
+    entries = {
+        line.strip()
+        for line in (ROOT / ".gitignore").read_text(encoding="utf-8").splitlines()
+        if line.strip() and not line.startswith("#")
+    }
+    assert {".agents/", ".claude/", ".venv/", "data/", ".env", "checkpoint.md"} <= entries
+
+
+def test_agent_transcript_is_labeled_as_offline_fake_demo():
+    text = (ROOT / "docs" / "agent_transcript.md").read_text(encoding="utf-8").lower()
+    assert "offline demo" in text
+    assert "fake model" in text
+
+
+def test_preflight_script_exists():
+    assert (ROOT / "scripts" / "preflight_all.py").is_file()
+
+
 def test_preflight_all_runs_secret_scan_before_tests(monkeypatch, capsys):
     preflight = load_script("preflight_all")
     seen: list[str] = []

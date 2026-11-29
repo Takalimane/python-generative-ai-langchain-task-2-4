@@ -478,7 +478,8 @@ with chat_col:
                     card_cls = "ks-source-card cited" if is_cited else "ks-source-card"
                     page = source.get("page")
                     location = f"Page {page}" if page is not None else f"Chunk {doc_sources.index((global_idx, source)) + 1}"
-                    excerpt = html.escape(str(source.get("excerpt", "")).replace("\n", " ").strip())
+                    excerpt_raw = str(source.get("excerpt", "")).replace("\n", " ").strip()
+                    excerpt = html.escape(excerpt_raw)
                     source_name = html.escape(str(source["source"]))
                     safe_location = html.escape(location)
                     st.markdown(
@@ -493,7 +494,7 @@ with chat_col:
                           </div>
                           <div class="ks-source-excerpt">
                             <details class="ks-source-details">
-                              <summary>Show excerpt</summary>
+                              <summary>Show more</summary>
                               <div class="ks-source-excerpt-body">{excerpt}</div>
                             </details>
                           </div>
@@ -501,6 +502,8 @@ with chat_col:
                         """,
                         unsafe_allow_html=True,
                     )
+                    with st.expander("Copy excerpt", expanded=False):
+                        st.code(excerpt_raw, language=None, wrap_lines=True)
 
     if question_value:
         if hasattr(question_value, "text"):
@@ -872,18 +875,16 @@ with source_col:
                       <div class="ks-relevance"><div class="ks-relevance-fill" style="width: {relevance_pct}%"></div></div>
                       <div class="ks-source-excerpt">
                         <details class="ks-source-details">
-                          <summary>Show excerpt</summary>
+                          <summary>Show more</summary>
                           <div class="ks-source-excerpt-body">{excerpt}</div>
                         </details>
-                      </div>
-                      <div class="ks-source-actions">
-                        <button class="ks-btn-copy-excerpt"
-                          onclick="navigator.clipboard.writeText(decodeURIComponent(escape('{html.escape(excerpt_raw)}')))">Copy excerpt</button>
                       </div>
                     </div>
                     """,
                     unsafe_allow_html=True,
                 )
+                with st.expander("Copy excerpt", expanded=False):
+                    st.code(excerpt_raw, language=None, wrap_lines=True)
             st.markdown("</div>", unsafe_allow_html=True)
     else:
         st.markdown(

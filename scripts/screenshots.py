@@ -26,14 +26,15 @@ def capture(name: str, width: int, height: int, color_scheme: str) -> None:
                     collapse_button.click()
                     page.wait_for_timeout(500)
         page.screenshot(
-            path=OUTPUT_DIR / f"phase3-{width}-{color_scheme}.png",
+            path=OUTPUT_DIR / f"{name}-{width}-{color_scheme}.png",
             full_page=True,
         )
         browser.close()
 
 
 if __name__ == "__main__":
-    capture("desktop-light", 1440, 900, "light")
-    capture("desktop-dark", 1440, 900, "dark")
-    capture("mobile-light", 390, 844, "light")
-    capture("mobile-dark", 390, 844, "dark")
+    for label in ("phase3", "phase4"):
+        capture(label, 1440, 900, "light")
+        capture(label, 1440, 900, "dark")
+        capture(label, 390, 844, "light")
+        capture(label, 390, 844, "dark")

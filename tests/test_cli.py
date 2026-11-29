@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import json
 from pathlib import Path
+from types import SimpleNamespace
 
+import pytest
 from langchain_core.embeddings import Embeddings
 from langchain_core.language_models.fake_chat_models import FakeListChatModel
 
@@ -55,6 +57,46 @@ def _patch_rag(monkeypatch, backend: str = "local", config: AppConfig | None = N
             ]
         ),
     )
+
+
+@pytest.mark.parametrize(
+    ("environment", "expected_provider", "expected_model"),
+    [
+        ({}, "gemini", "gemini-2.0-flash"),
+        ({"GEMINI_API_KEY": "test-gemini-key"}, "gemini", "gemini-2.0-flash"),
+        ({"OPENROUTER_API_KEY": "test-openrouter-key"}, "openrouter", "openrouter/free"),
+        ({"OPENAI_API_KEY": "test-openai-key"}, "openai", "gpt-4o-mini"),
+        (
+            {"GEMINI_API_KEY": "test-gemini-key", "OPENROUTER_API_KEY": "test-openrouter-key"},
+            "gemini",
+            "gemini-2.0-flash",
+        ),
+    ],
+)
+def test_both_clis_default_provider_and_model_from_keys(
+    monkeypatch, environment, expected_provider, expected_model
+):
+    for name in (
+        "AI_PROVIDER",
+        "GEMINI_API_KEY",
+        "GOOGLE_API_KEY",
+        "OPENROUTER_API_KEY",
+        "OPENAI_API_KEY",
+        "EMBEDDING_PROVIDER",
+        "EMBEDDINGS_BACKEND",
+    ):
+        monkeypatch.delenv(name, raising=False)
+    for name, value in environment.items():
+        monkeypatch.setenv(name, value)
+
+    agent_config = agent_cli._config(SimpleNamespace(provider=None, model=None))
+    rag_config = rag_cli._config(
+        SimpleNamespace(provider=None, model=None, embeddings=None)
+    )
+
+    for config in (agent_config, rag_config):
+        assert config.provider == expected_provider
+        assert config.chat_model == expected_model
 
 
 def test_agent_cli_help_exposes_required_flags(capsys):

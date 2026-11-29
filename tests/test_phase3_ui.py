@@ -92,7 +92,8 @@ def test_apptest_streaming_answer():
 
     markdown = " ".join(element.value for element in app.markdown)
     assert "Grounded" in markdown or "answer" in markdown
-    assert "<details" in markdown and "<summary>Show excerpt</summary>" in markdown
+    assert "<details" in markdown and "<summary>Show more</summary>" in markdown
+    assert app.code
     assert app.session_state["is_streaming"] is False
 
 
