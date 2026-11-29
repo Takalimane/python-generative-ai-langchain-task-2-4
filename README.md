@@ -22,7 +22,12 @@ py -3 -m venv .venv
 python -m pip install -e ".[test]"
 Copy-Item .env.example .env
 python -m pytest
+python scripts/scan_secrets.py
+python scripts/preflight_all.py
+python scripts/preflight_all.py --web
 ```
+
+`preflight_all.py` runs the secret scan and pytest; add `--web` to include the live keyless `ddgs` search check.
 
 ## Free provider setup
 
@@ -123,3 +128,4 @@ Screenshots (1440×900 and 390×844, light/dark): `docs/screenshots/phase4-*.png
 - Keys stay in `st.session_state` (UI) or environment variables (console); never logged, printed, or committed.
 - Dynamic HTML is escaped; tool observations and logs are redacted; no raw tracebacks are rendered.
 - The file reader is sandboxed to `workspace/`; calculator is AST-based with length/exponent caps.
+- `scripts/scan_secrets.py` checks editable project files for OpenRouter/OpenAI/Gemini keys and private-key headers; local `.env*` files are ignored.
