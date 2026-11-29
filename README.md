@@ -49,7 +49,9 @@ EMBEDDING_PROVIDER=gemini
 
 ### Web search
 
-DuckDuckGo is keyless and is the default. Add `TAVILY_API_KEY` to use Tavily instead.
+`ddgs` is keyless and is the default web backend. Add `TAVILY_API_KEY` to use `langchain-tavily` instead.
+
+Embeddings use Gemini/OpenAI when a key is available and otherwise fall back to deterministic local hashes (`EMBEDDING_PROVIDER=local`), so indexing works offline without credentials.
 
 ### Paid (optional)
 

@@ -1,7 +1,7 @@
 import pytest
 
 from rag_agent_app.config import AppConfig
-from rag_agent_app.providers import build_chat_model
+from rag_agent_app.providers import LocalHashEmbeddings, build_chat_model, build_embeddings
 from rag_agent_app import safe_external_text
 from rag_agent_app.diagnostics import ConfigError, describe_key, sanitize_key
 
@@ -43,6 +43,42 @@ def test_openrouter_free_router_config(monkeypatch):
 
     assert config.provider == "openrouter"
     assert config.chat_model == "openrouter/free"
+
+
+def test_embeddings_default_to_local_without_keys(monkeypatch):
+    for name in (
+        "GEMINI_API_KEY",
+        "GOOGLE_API_KEY",
+        "OPENROUTER_API_KEY",
+        "OPENAI_API_KEY",
+        "EMBEDDING_PROVIDER",
+    ):
+        monkeypatch.delenv(name, raising=False)
+    config = AppConfig.from_env()
+    assert config.embedding_provider == "local"
+    assert isinstance(build_embeddings(config), LocalHashEmbeddings)
+
+
+def test_missing_embedding_key_falls_back_to_local():
+    config = AppConfig(
+        provider="gemini",
+        chat_model="gemini-2.0-flash",
+        embedding_provider="gemini",
+        tavily_key=None,
+        gemini_key=None,
+    )
+    assert isinstance(build_embeddings(config), LocalHashEmbeddings)
+
+
+def test_local_embeddings_are_deterministic():
+    embeddings = LocalHashEmbeddings()
+    first = embeddings.embed_query("coastal weather notes")
+    again = embeddings.embed_query("coastal weather notes")
+    documents = embeddings.embed_documents(["coastal weather", "unrelated"])
+    assert len(first) == embeddings.dimensions
+    assert first == again
+    assert len(documents) == 2
+    assert all(len(vector) == embeddings.dimensions for vector in documents)
 
 
 def test_openrouter_chat_model_receives_api_key(monkeypatch):
