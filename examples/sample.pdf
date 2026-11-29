@@ -1,0 +1,116 @@
+%PDF-1.4
+1 0 obj
+<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>
+endobj
+2 0 obj
+<< /Type /Pages /Kids [6 0 R 7 0 R 8 0 R] /Count 3 >>
+endobj
+3 0 obj
+<< /Length 536 >>
+stream
+BT
+/F1 14 Tf
+50 760 Td
+16 TL
+(Aurora Field Notes - Volume 1) Tj
+T*
+() Tj
+T*
+(Page 1. Purpose of this document) Tj
+T*
+() Tj
+T*
+(This sample document was written for the LangChain RAG internship task.) Tj
+T*
+(It is public domain and may be copied freely. It contains three pages.) Tj
+T*
+(The Aurora project studies coastal weather and the migration of shorebirds.) Tj
+T*
+(Field stations record temperature, wind speed, and bird counts every morning.) Tj
+T*
+(All observations are stored in plain text notes before being archived.) Tj
+T*
+ET
+endstream
+endobj
+4 0 obj
+<< /Length 551 >>
+stream
+BT
+/F1 14 Tf
+50 760 Td
+16 TL
+(Page 2. Methods and equipment) Tj
+T*
+() Tj
+T*
+(Each field station uses a calibrated anemometer and a mercury thermometer.) Tj
+T*
+(Observers visit the transect at sunrise and record a ten-minute count.) Tj
+T*
+(The lead researcher reviews the logs every Friday before publication.) Tj
+T*
+(Data is checked for duplicates, then merged into the central register.) Tj
+T*
+(The central register is named AuroraRegister and is updated weekly.) Tj
+T*
+(Errors are flagged with the station code and the date of observation.) Tj
+T*
+ET
+endstream
+endobj
+5 0 obj
+<< /Length 497 >>
+stream
+BT
+/F1 14 Tf
+50 760 Td
+16 TL
+(Page 3. Key findings and contact) Tj
+T*
+() Tj
+T*
+(The spring migration peaked in the third week of April.) Tj
+T*
+(Wind direction was the strongest predictor of shorebird counts.) Tj
+T*
+(The highest single-day count was one thousand four hundred birds.) Tj
+T*
+(The project lead is Dr. Lena Aurora, contactable via the field station.) Tj
+T*
+(Future work will add rainfall measurements and evening counts.) Tj
+T*
+(This is the final page of the sample document.) Tj
+T*
+ET
+endstream
+endobj
+6 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 1 0 R >> >> /Contents 3 0 R >>
+endobj
+7 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 1 0 R >> >> /Contents 4 0 R >>
+endobj
+8 0 obj
+<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 1 0 R >> >> /Contents 5 0 R >>
+endobj
+9 0 obj
+<< /Type /Catalog /Pages 2 0 R >>
+endobj
+xref
+0 10
+0000000000 65535 f 
+0000000009 00000 n 
+0000000079 00000 n 
+0000000148 00000 n 
+0000000735 00000 n 
+0000001337 00000 n 
+0000001885 00000 n 
+0000002011 00000 n 
+0000002137 00000 n 
+0000002263 00000 n 
+trailer
+<< /Size 10 /Root 9 0 R >>
+startxref
+2312
+%%EOF
