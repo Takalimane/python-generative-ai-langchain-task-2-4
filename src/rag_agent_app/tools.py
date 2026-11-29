@@ -73,8 +73,12 @@ def read_local_file(path: str) -> str:
     relative = Path(path)
     if relative.is_absolute():
         return "Error: file access is restricted to the project workspace"
-    denied_names = {".env", ".env.local", ".git", ".streamlit"}
-    if relative.parts and (relative.parts[0] in denied_names or relative.name.startswith(".env")):
+    denied_names = {".git", ".streamlit"}
+    if relative.parts and (relative.parts[0] in denied_names):
+        return "Error: file access is restricted to the project workspace"
+    if any(part.startswith(".env") for part in relative.parts):
+        return "Error: file access is restricted to the project workspace"
+    if relative.name.startswith(".") and relative.name not in {".gitignore"}:
         return "Error: file access is restricted to the project workspace"
 
     candidate = (ALLOWED_ROOT / relative).resolve(strict=False)

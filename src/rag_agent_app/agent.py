@@ -37,7 +37,7 @@ def build_agent(chat_model, web_search=None, rag_tool=None):
     return AgentExecutor(
         agent=agent,
         tools=tools,
-        verbose=True,
+        verbose=False,
         max_iterations=6,
         handle_parsing_errors=True,
     )

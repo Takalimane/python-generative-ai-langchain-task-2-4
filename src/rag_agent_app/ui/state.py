@@ -26,6 +26,19 @@ def init_app_state() -> None:
         "stream_stop_requested": False,
         "regenerate_target": None,
         "retry_target": None,
+        "key_verified_at": None,
+        "key_reject_reason": None,
+        "onboarding": {"key": False, "upload": False, "ask": False},
+        "appearance": "system",
+        "search_backend": "duckduckgo",
+        "doc_chunk_size": 1000,
+        "doc_overlap": 150,
+        "doc_top_k": 5,
+        "sources_expanded": True,
+        "cited_source_indices": [],
+        "indexing_progress": 0.0,
+        "indexing_total": 0,
+        "offline_warning": None,
     }
     for key, value in defaults.items():
         if key not in st.session_state:

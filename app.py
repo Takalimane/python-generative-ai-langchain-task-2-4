@@ -20,7 +20,6 @@ from src.rag_agent_app import safe_external_text
 from src.rag_agent_app.diagnostics import (
     friendly_error,
     install_redacting_logs,
-    preflight_openrouter,
     sanitize_key,
 )
 from src.rag_agent_app.ui.styles import knowledge_studio_css
@@ -34,6 +33,9 @@ from src.rag_agent_app.ui.chat import (
     render_answer,
     render_error_card,
     render_message_actions,
+    render_offline_warning,
+    render_onboarding,
+    render_suggestion_chips,
     render_tool_timeline,
 )
 from src.rag_agent_app.ui.state import (
@@ -313,75 +315,46 @@ with header_left:
         unsafe_allow_html=True,
     )
 with header_right:
-    with st.popover("⚙  Settings", use_container_width=True):
-        st.subheader("Configuration")
-        provider = st.selectbox(
-            "Model provider",
-            options=["gemini", "openrouter", "openai"],
-            index=["gemini", "openrouter", "openai"].index(
-                st.session_state.provider
-                if st.session_state.provider in {"gemini", "openrouter", "openai"}
-                else "gemini"
-            ),
-        )
-        with st.form("provider-settings"):
-            if provider == "openai":
-                key = st.text_input(
-                    "OpenAI API key",
-                    type="password",
-                    value="",
-                    placeholder="sk-...",
-                )
-            elif provider == "gemini":
-                key = st.text_input(
-                    "Gemini API key",
-                    type="password",
-                    value="",
-                    placeholder="Enter API key",
-                )
-            else:
-                key = st.text_input(
-                    "OpenRouter API key",
-                    type="password",
-                    value="",
-                    placeholder="sk-or-...",
-                )
-                st.caption("Free chat models: openrouter/free")
+    if st.button("⚙  Settings", use_container_width=True, key="header_settings"):
+        settings_dialog()
 
-            tavily_key = st.text_input(
-                "Tavily key (optional)",
-                type="password",
-                value="",
-                placeholder="Optional for web search",
-            )
-            apply = st.form_submit_button("Apply", use_container_width=True)
 
-        if apply:
-            try:
-                sanitized = sanitize_key(key) if key else ""
-                if key and not sanitized:
-                    raise ValueError("Invalid API key")
-                st.session_state.provider = provider
-                st.session_state.api_keys[provider] = sanitized or st.session_state.api_keys[provider]
-                st.session_state.api_keys["tavily"] = sanitize_key(tavily_key) or st.session_state.api_keys["tavily"]
-                st.success("Settings applied")
-            except Exception as exc:
-                st.error(str(exc))
+# Shared source panel data (computed before columns so both columns can use it)
+panel_sources = list(st.session_state.sources)
+_active_source_message_id = st.session_state.active_sources_message_id
+if _active_source_message_id:
+    _active_message = next(
+        (
+            message
+            for message in st.session_state.messages
+            if message["id"] == _active_source_message_id
+        ),
+        None,
+    )
+    if _active_message is not None:
+        panel_sources = list(_active_message.get("sources", []))
 
-        active_key = st.session_state.api_keys.get(provider, "")
-        st.caption("✓ API key set" if active_key else "API key required")
-        if st.button("Test connection", use_container_width=True):
-            if provider == "openrouter":
-                status_code, message = preflight_openrouter(active_key)
-                if status_code == 200:
-                    st.success(message)
-                else:
-                    st.error(message)
-            elif provider == "gemini":
-                st.info("Gemini preflight requires a live API request.")
-            else:
-                st.info("OpenAI preflight requires a live API request.")
+cited_indices: set[int] = set()
+if _active_source_message_id:
+    _active_message = next(
+        (
+            message
+            for message in st.session_state.messages
+            if message["id"] == _active_source_message_id
+        ),
+        None,
+    )
+    if _active_message is not None and _active_message.get("role") == "assistant":
+        import re
 
+        for match in re.finditer(r"\[(\d+)\]", _active_message.get("content", "")):
+            number = int(match.group(1))
+            if 1 <= number <= len(panel_sources):
+                cited_indices.add(number - 1)
+
+groups: dict[str, list[tuple[int, dict]]] = {}
+for _idx, _source in enumerate(panel_sources):
+    groups.setdefault(str(_source["source"]), []).append((_idx, _source))
 
 chat_col, source_col = st.columns([8.2, 3.2], gap="large")
 
@@ -424,34 +397,9 @@ with chat_col:
         st.rerun()
 
     if not st.session_state.messages:
-        st.markdown(
-            """
-            <div class="welcome">
-              <div class="welcome-kicker">Research workspace</div>
-              <h1>Ask better questions.<br>Get grounded answers.</h1>
-              <p>Upload a knowledge source, then explore it with document retrieval and verifiable page citations.</p>
-            </div>
-            """,
-            unsafe_allow_html=True,
-        )
-        prompt_a, prompt_b = st.columns(2)
-        prompt_c, prompt_d = st.columns(2)
-        with prompt_a:
-            if st.button("Summarize the document", use_container_width=True):
-                st.session_state.pending_prompt = "Summarize the document and highlight the main ideas."
-                st.rerun()
-        with prompt_b:
-            if st.button("Find key definitions", use_container_width=True):
-                st.session_state.pending_prompt = "Identify and explain the most important definitions."
-                st.rerun()
-        with prompt_c:
-            if st.button("Extract important numbers", use_container_width=True):
-                st.session_state.pending_prompt = "Extract important numbers, dates, and figures."
-                st.rerun()
-        with prompt_d:
-            if st.button("What should I know?", use_container_width=True):
-                st.session_state.pending_prompt = "What are the most important things I should know?"
-                st.rerun()
+        render_onboarding()
+        documents_available = bool(st.session_state.get("documents"))
+        render_suggestion_chips(documents_available)
     else:
         for message in st.session_state.messages:
             with st.chat_message("assistant" if message["role"] == "assistant" else "user"):
@@ -467,6 +415,8 @@ with chat_col:
 
     if st.session_state.last_error:
         render_error_card(st.session_state.last_error)
+
+    render_offline_warning()
 
     question_value = st.session_state.pending_prompt
     if question_value is None:
@@ -489,8 +439,47 @@ with chat_col:
             f'<div class="ks-composer-status">{html.escape(composer_status)}</div>',
             unsafe_allow_html=True,
         )
+        if composer_disabled and not st.session_state.api_keys.get(st.session_state.provider, ""):
+            if st.button("Add key", key="composer_add_key", use_container_width=True):
+                st.session_state.open_settings_from_chat = True
+                st.rerun()
     else:
         st.session_state.pending_prompt = None
+
+    if panel_sources:
+        with st.expander("Sources", expanded=True, key="sources_mobile_expander"):
+            st.markdown(
+                f'<div class="ks-sources-header">'
+                f'<strong>Sources</strong>'
+                f'<span class="ks-sources-count">{len(panel_sources)}</span>'
+                f"</div>",
+                unsafe_allow_html=True,
+            )
+            for doc_name, doc_sources in groups.items():
+                st.markdown(f'<div class="ks-source-group-label">{html.escape(doc_name)}</div>', unsafe_allow_html=True)
+                for global_idx, source in doc_sources:
+                    is_cited = global_idx in cited_indices
+                    card_cls = "ks-source-card cited" if is_cited else "ks-source-card"
+                    page = source.get("page")
+                    location = f"Page {page}" if page is not None else f"Chunk {doc_sources.index((global_idx, source)) + 1}"
+                    excerpt = html.escape(str(source.get("excerpt", "")).replace("\n", " ").strip())
+                    source_name = html.escape(str(source["source"]))
+                    safe_location = html.escape(location)
+                    st.markdown(
+                        f"""
+                        <div class="{card_cls}">
+                          <div class="ks-source-row">
+                            <span class="ks-source-badge">{global_idx + 1}</span>
+                            <div class="ks-source-info">
+                              <span class="ks-source-name">{source_name}</span>
+                              <span class="ks-source-loc">{safe_location}</span>
+                            </div>
+                          </div>
+                          <div class="ks-source-excerpt">{excerpt}</div>
+                        </div>
+                        """,
+                        unsafe_allow_html=True,
+                    )
 
     if question_value:
         if hasattr(question_value, "text"):
@@ -726,45 +715,79 @@ with chat_col:
 
 
 with source_col:
-    panel_sources = list(st.session_state.sources)
-    active_source_message_id = st.session_state.active_sources_message_id
-    if active_source_message_id:
-        active_message = next(
-            (
-                message
-                for message in st.session_state.messages
-                if message["id"] == active_source_message_id
-            ),
-            None,
-        )
-        if active_message is not None:
-            panel_sources = list(active_message.get("sources", []))
     st.markdown('<div class="source-panel">', unsafe_allow_html=True)
+    collapse_label = "Collapse" if st.session_state.sources_expanded else "Expand"
     st.markdown(
-        '<div class="source-heading"><strong>Sources</strong>'
-        f'<span class="source-count">{len(panel_sources)}</span></div>',
+        f'<div class="ks-sources-header">'
+        f'<strong>Sources</strong>'
+        f'<span class="ks-sources-count">{len(panel_sources)}</span>'
+        f"</div>",
         unsafe_allow_html=True,
     )
+    if st.button(
+        collapse_label, key="sources_collapse_toggle", use_container_width=True
+    ):
+        st.session_state.sources_expanded = not st.session_state.sources_expanded
+        st.rerun()
+
+    panel_cls = "" if st.session_state.sources_expanded else "ks-sources-collapsed"
+    st.markdown(f'<div class="{panel_cls}">', unsafe_allow_html=True)
+
     if panel_sources:
-        for number, source in enumerate(panel_sources, start=1):
-            page = f"Page {source['page']}" if source["page"] else "Document"
-            excerpt = html.escape(source["excerpt"].replace("\n", " ").strip())
-            source_name = html.escape(str(source["source"]))
-            safe_page = html.escape(page)
+        for doc_name, doc_sources in groups.items():
+            st.markdown('<div class="ks-source-group">', unsafe_allow_html=True)
             st.markdown(
-                f"""
-                <div class="source-card">
-                  <div><span class="source-index">{number}</span>
-                  <span class="source-name">{source_name}</span></div>
-                  <div class="source-page">{safe_page}</div>
-                  <div class="source-excerpt">{excerpt}</div>
-                </div>
-                """,
+                f'<div class="ks-source-group-label">{html.escape(doc_name)}</div>',
                 unsafe_allow_html=True,
             )
+            for chunk_idx, (global_idx, source) in enumerate(doc_sources, start=1):
+                is_cited = global_idx in cited_indices
+                card_cls = "ks-source-card cited" if is_cited else "ks-source-card"
+
+                page = source.get("page")
+                if page is not None:
+                    location = f"Page {page}"
+                else:
+                    location = f"Chunk {chunk_idx}"
+
+                excerpt_raw = str(source.get("excerpt", "")).replace("\n", " ").strip()
+                excerpt = html.escape(excerpt_raw)
+                source_name = html.escape(str(source["source"]))
+                safe_location = html.escape(location)
+
+                relevance_pct = max(20, 100 - (global_idx * 15))
+
+                expanded_key = f"source_expanded_{global_idx}"
+                is_expanded = bool(st.session_state.get(expanded_key, False))
+
+                st.markdown(
+                    f"""
+                    <div class="{card_cls}">
+                      <div class="ks-source-row">
+                        <span class="ks-source-badge">{global_idx + 1}</span>
+                        <div class="ks-source-info">
+                          <span class="ks-source-name">{source_name}</span>
+                          <span class="ks-source-loc">{safe_location}</span>
+                        </div>
+                      </div>
+                      <div class="ks-relevance"><div class="ks-relevance-fill" style="width: {relevance_pct}%"></div></div>
+                      <div class="ks-source-excerpt{' expanded' if is_expanded else ''}">{excerpt}</div>
+                      <div class="ks-source-actions">
+                        <button class="ks-btn-showmore"
+                          onclick="this.parentElement.parentElement.querySelector('.ks-source-excerpt').classList.toggle('expanded');this.textContent=this.textContent==='Show more'?'Show less':'Show more';">{'Show less' if is_expanded else 'Show more'}</button>
+                        <button class="ks-btn-copy-excerpt"
+                          onclick="navigator.clipboard.writeText(decodeURIComponent(escape('{html.escape(excerpt_raw)}')))">Copy excerpt</button>
+                      </div>
+                    </div>
+                    """,
+                    unsafe_allow_html=True,
+                )
+            st.markdown("</div>", unsafe_allow_html=True)
     else:
         st.markdown(
-            '<div class="empty-sources">Sources will appear here after retrieval.</div>',
+            '<div class="ks-empty-sources">Sources will appear here after retrieval.</div>',
             unsafe_allow_html=True,
         )
+
+    st.markdown("</div>", unsafe_allow_html=True)
     st.markdown("</div>", unsafe_allow_html=True)
