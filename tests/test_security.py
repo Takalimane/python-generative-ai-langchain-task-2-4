@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+import warnings
 
 import pytest
 
@@ -10,7 +11,12 @@ from langchain_core.documents import Document
 from langchain_core.embeddings import Embeddings
 
 from rag_agent_app.config import AppConfig
-from rag_agent_app.diagnostics import describe_key, redact_secrets, sanitize_key
+from rag_agent_app.diagnostics import (
+    describe_key,
+    install_redacting_logs,
+    redact_secrets,
+    sanitize_key,
+)
 from rag_agent_app.providers import build_chat_model, build_embeddings
 from rag_agent_app.rag import NOT_FOUND_MESSAGE, DocumentIndex, format_answer
 from rag_agent_app.tools import calculate, read_local_file, run_tool
@@ -139,6 +145,13 @@ def test_file_reader_missing_file_lists_available_files(tmp_path, monkeypatch):
     assert "Available files:" in message
     assert "notes.txt" in message
     assert "README.txt" in message
+
+
+def test_install_redacting_logs_suppresses_tavily_deprecation():
+    install_redacting_logs()
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.warn("TavilySearchResults is deprecated", DeprecationWarning)
+    assert not any("TavilySearchResults" in str(item.message) for item in caught)
 
 
 def test_run_tool_timeout_is_bounded():

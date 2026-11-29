@@ -67,3 +67,46 @@ def test_web_search_nontransient_error_is_friendly(monkeypatch):
     result = web_search("q", sleep=lambda _: None)
     assert calls == [1]
     assert result == "Web search error (ddgs): ValueError"
+
+
+def test_tavily_is_not_imported_without_a_key(monkeypatch):
+    import builtins
+
+    import rag_agent_app.tools as tools
+
+    real_import = builtins.__import__
+
+    def guarded(name, *args, **kwargs):
+        if name == "langchain_tavily" or name.startswith("langchain_tavily."):
+            raise AssertionError("langchain_tavily must not be imported without a key")
+        return real_import(name, *args, **kwargs)
+
+    monkeypatch.setattr(builtins, "__import__", guarded)
+    monkeypatch.setattr(tools, "_ddgs_text", lambda query, timeout, max_results: [])
+    result = web_search("q", sleep=lambda _: None)
+    assert result == "ddgs: no results"
+
+
+def test_web_search_uses_langchain_tavily_with_a_key(monkeypatch):
+    import sys
+    from types import ModuleType
+
+    import rag_agent_app.tools as tools
+
+    constructed: dict = {}
+
+    class FakeTavily:
+        def __init__(self, **kwargs):
+            constructed.update(kwargs)
+
+        def invoke(self, query):
+            return [{"title": "Tavily result", "content": "verified"}]
+
+    module = ModuleType("langchain_tavily")
+    module.TavilySearch = FakeTavily
+    monkeypatch.setitem(sys.modules, "langchain_tavily", module)
+    monkeypatch.setattr(tools, "_ddgs_text", lambda *args: (_ for _ in ()).throw(AssertionError))
+    result = web_search("q", tavily_key="fake-key", sleep=lambda _: None)
+    assert result.startswith("tavily:")
+    assert "Tavily result" in result
+    assert constructed["tavily_api_key"] == "fake-key"

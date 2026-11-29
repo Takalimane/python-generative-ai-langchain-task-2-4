@@ -4,6 +4,7 @@ import hashlib
 import logging
 import os
 import re
+import warnings
 from urllib.parse import urlparse
 import httpx
 
@@ -95,12 +96,26 @@ class RedactingFilter(logging.Filter):
         return True
 
 
+def suppress_third_party_warnings() -> None:
+    warnings.filterwarnings(
+        "ignore",
+        message=".*TavilySearchResults.*",
+        category=DeprecationWarning,
+    )
+    warnings.filterwarnings(
+        "ignore",
+        category=DeprecationWarning,
+        module=r"^(langchain_community|langchain_openai|langchain_google_genai|tavily|ddgs)(\.|$)",
+    )
+
+
 def install_redacting_logs() -> None:
     redactor = RedactingFilter()
     for logger_name in ("", "httpx", "openai", "httpcore"):
         logger = logging.getLogger(logger_name)
         if not any(isinstance(item, RedactingFilter) for item in logger.filters):
             logger.addFilter(redactor)
+    suppress_third_party_warnings()
 
 
 def preflight_openrouter(key: str, timeout: float = 10.0) -> tuple[int | None, str]:

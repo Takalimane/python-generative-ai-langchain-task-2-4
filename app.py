@@ -16,6 +16,7 @@ from src.rag_agent_app.agent import build_agent
 from src.rag_agent_app.config import AppConfig
 from src.rag_agent_app.providers import build_chat_model, build_embeddings
 from src.rag_agent_app.rag import DocumentIndex
+from src.rag_agent_app.tools import web_search
 from src.rag_agent_app import safe_external_text
 from src.rag_agent_app.diagnostics import (
     friendly_error,
@@ -551,38 +552,14 @@ with chat_col:
                 web_step_started = None
                 if enable_web:
                     web_step_started = perf_counter()
-                    if config.tavily_key:
-                        from langchain_community.tools.tavily_search import TavilySearchResults
-
-                        tavily_tool = TavilySearchResults(
-                            max_results=5,
-                            tavily_api_key=config.tavily_key,
-                        )
-
-                        def search_web(query: str) -> str:
-                            return safe_external_text(str(tavily_tool.invoke(query)))
-
-                        web_tool = StructuredTool.from_function(
-                            func=search_web,
-                            name="web_search",
-                            description="Search the live web.",
-                        )
-                    else:
-                        from langchain_community.tools import DuckDuckGoSearchRun
-
-                        duckduckgo_tool = DuckDuckGoSearchRun(
-                            name="web_search",
-                            description="Search the live web with DuckDuckGo.",
-                        )
-
-                        def search_web(query: str) -> str:
-                            return safe_external_text(str(duckduckgo_tool.invoke(query)))
-
-                        web_tool = StructuredTool.from_function(
-                            func=search_web,
-                            name="web_search",
-                            description="Search the live web with DuckDuckGo.",
-                        )
+                    web_timeout = float(os.getenv("TOOL_TIMEOUT_WEB", "20"))
+                    web_tool = StructuredTool.from_function(
+                        func=lambda query: safe_external_text(
+                            web_search(query, tavily_key=config.tavily_key, timeout=web_timeout)
+                        ),
+                        name="web_search",
+                        description="Search the live web.",
+                    )
 
                 chat_model = st.session_state.get("chat_model_override")
                 if chat_model is None:
