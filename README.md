@@ -80,11 +80,14 @@ If the retrieved passages do not contain the answer, the pipeline replies exactl
 ```powershell
 python -m rag_agent_app.agent_cli
 python -m rag_agent_app.agent_cli --ask "Search the latest stable Python version, compute how many days since 3.12 was released, then read workspace/notes.txt and summarise it."
+python -m rag_agent_app.agent_cli --ask "what is 15*2" --save agent-runs/run.md --no-color
 python -m rag_agent_app.agent_cli --mode tools --model gemini-2.0-flash --max-steps 8 --no-color
 python scripts/run_agent.py --ask "what is 15*2"
 ```
 
 Default mode is a self-contained text ReAct loop (no LangChain Hub/network prompt dependency), so it works even when the model lacks native tool calling. It passes stop sequences where supported and always strips model-invented `Observation:` lines. `--mode tools` uses `create_tool_calling_agent`. Flags: `--ask`, `--provider`, `--model`, `--max-steps` (default 8), `--mode`, `--no-color`.
+
+Use `--save PATH` instead of `Tee-Object`: it writes a UTF-8 Markdown report containing the timestamp, provider/model, question, every Thought/Action/Action Input/Observation line, and the Final Answer. API keys and `user_id` fields are redacted before writing.
 
 A real, redacted, fully offline transcript is saved at [`docs/agent_transcript.md`](docs/agent_transcript.md).
 

@@ -76,6 +76,11 @@ def test_redact_secrets_covers_key_shapes():
     assert "Bearer secret" not in redact_secrets(text)
 
 
+def test_redact_secrets_covers_user_id_fields():
+    assert "user-42" not in redact_secrets("user_id=user-42")
+    assert "abc123" not in redact_secrets('user_id: "abc123"')
+
+
 def test_sanitize_key_strips_bearer_quotes_and_spaces():
     assert sanitize_key('  Bearer "sk-or-abc123"  ') == "sk-or-abc123"
 

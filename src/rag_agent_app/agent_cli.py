@@ -5,6 +5,8 @@ from __future__ import annotations
 import argparse
 import sys
 from dataclasses import replace
+from datetime import datetime
+from pathlib import Path
 
 from dotenv import load_dotenv
 
@@ -15,6 +17,7 @@ from .diagnostics import (
     configure_console_utf8,
     friendly_error,
     install_redacting_logs,
+    redact_secrets,
     sanitize_key,
 )
 from .providers import build_chat_model
@@ -53,6 +56,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--max-steps", type=int, default=8, help="maximum ReAct steps (default: 8)")
     parser.add_argument("--mode", choices=["react", "tools"], default="react", help="agent mode (default: react)")
     parser.add_argument("--no-color", action="store_true", help="disable ANSI colours")
+    parser.add_argument("--save", metavar="PATH", help="write the redacted run to a UTF-8 Markdown file")
     return parser
 
 
@@ -76,11 +80,40 @@ def _model(config: AppConfig):
     return build_chat_model(config)
 
 
+def save_run(path: str, question: str, config: AppConfig, transcript: list[str], answer: str) -> None:
+    timestamp = datetime.now().astimezone().isoformat(timespec="seconds")
+    lines = [
+        "# Agent run",
+        "",
+        f"- Timestamp: {timestamp}",
+        f"- Provider: {config.provider}",
+        f"- Model: {config.chat_model}",
+        "",
+        "## Question",
+        "",
+        redact_secrets(question),
+        "",
+        "## Transcript",
+        "",
+    ]
+    lines.extend(redact_secrets(item) for item in transcript)
+    lines.extend(["", "## Final Answer", "", redact_secrets(answer)])
+    target = Path(path)
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
 def answer_question(args: argparse.Namespace, question: str, printer: Printer) -> str:
     if args.max_steps < 1:
         raise ConfigError("--max-steps must be at least 1")
     config = _config(args)
     model = _model(config)
+    transcript: list[str] = []
+
+    def emit_line(kind: str, text: str) -> None:
+        safe = redact_secrets(text)
+        transcript.append(safe)
+        printer.line(kind, safe)
 
     if args.mode == "tools":
         from langchain_core.callbacks import BaseCallbackHandler
@@ -88,19 +121,17 @@ def answer_question(args: argparse.Namespace, question: str, printer: Printer) -
         class ToolPrinter(BaseCallbackHandler):
             def on_tool_start(self, serialized, input_str, **kwargs) -> None:
                 name = serialized.get("name", "tool")
-                printer.line("action", f"Action: {name}")
-                printer.line("input", f"Action Input: {input_str}")
+                emit_line("action", f"Action: {name}")
+                emit_line("input", f"Action Input: {input_str}")
 
             def on_tool_end(self, output, **kwargs) -> None:
-                from .diagnostics import redact_secrets
-
-                text = redact_secrets(str(output))
+                text = str(output)
                 if len(text) > 400:
                     text = text[:400].rstrip() + "... [truncated]"
-                printer.line("observation", f"Observation: {text}")
+                emit_line("observation", f"Observation: {text}")
 
             def on_tool_error(self, error, **kwargs) -> None:
-                printer.line("error", f"Observation: Tool error: {type(error).__name__}")
+                emit_line("error", f"Observation: Tool error: {type(error).__name__}")
 
         from langchain_core.tools import StructuredTool
 
@@ -112,7 +143,7 @@ def answer_question(args: argparse.Namespace, question: str, printer: Printer) -
             description="Search the live web for current information.",
         )
         executor = build_agent(model, web_search=plain_web, include_web=True)
-        printer.line("thought", "Thought: Running native tool-calling agent")
+        emit_line("thought", "Thought: Running native tool-calling agent")
         try:
             result = executor.invoke(
                 {"input": question, "chat_history": []},
@@ -121,9 +152,13 @@ def answer_question(args: argparse.Namespace, question: str, printer: Printer) -
             answer = str(result.get("output", "")) if isinstance(result, dict) else str(result)
         except Exception as exc:
             title, hint, _auth = friendly_error(exc)
-            printer.line("error", f"Error: {title}. {hint}")
+            emit_line("error", f"Error: {title}. {hint}")
+            if args.save:
+                save_run(args.save, question, config, transcript, "")
             return ""
-        printer.line("final", f"Final Answer: {answer}")
+        emit_line("final", f"Final Answer: {answer}")
+        if args.save:
+            save_run(args.save, question, config, transcript, answer)
         return answer
 
     loop = build_react_loop(
@@ -132,27 +167,32 @@ def answer_question(args: argparse.Namespace, question: str, printer: Printer) -
         max_steps=args.max_steps,
         tool_timeout=2.0,
     )
+
     def emit(text: str) -> None:
         if text.startswith("Thought:"):
-            printer.line("thought", text)
+            emit_line("thought", text)
         elif text.startswith("Action Input:"):
-            printer.line("input", text)
+            emit_line("input", text)
         elif text.startswith("Action:"):
-            printer.line("action", text)
+            emit_line("action", text)
         elif text.startswith("Observation:"):
-            printer.line("observation", text)
+            emit_line("observation", text)
         elif "Invalid format" in text or "Step limit" in text:
-            printer.line("error", text)
+            emit_line("error", text)
         else:
-            printer.line("dim", text)
+            emit_line("dim", text)
 
     try:
         answer = loop.run(question, emit=emit)
     except Exception as exc:
         title, hint, _auth = friendly_error(exc)
-        printer.line("error", f"{title}. {hint}")
+        emit_line("error", f"{title}. {hint}")
+        if args.save:
+            save_run(args.save, question, config, transcript, "")
         return ""
-    printer.line("final", f"Final Answer: {answer}")
+    emit_line("final", f"Final Answer: {answer}")
+    if args.save:
+        save_run(args.save, question, config, transcript, answer)
     return answer
 
 

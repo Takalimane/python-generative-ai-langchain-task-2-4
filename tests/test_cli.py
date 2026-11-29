@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import sys
+from pathlib import Path
 from types import SimpleNamespace
 
 from langchain_core.embeddings import Embeddings
@@ -26,7 +27,7 @@ def test_agent_cli_help_exposes_required_flags(capsys):
     except SystemExit as exc:
         assert exc.code == 0
     output = capsys.readouterr().out
-    for flag in ("--ask", "--provider", "--model", "--max-steps", "--no-color", "--mode"):
+    for flag in ("--ask", "--provider", "--model", "--max-steps", "--no-color", "--mode", "--save"):
         assert flag in output
     assert "default: 8" in output
 
@@ -83,6 +84,48 @@ def test_agent_cli_uses_friendly_error_for_model_failures(monkeypatch, capsys):
     captured = capsys.readouterr()
     assert "Request could not be completed" in captured.out
     assert "Traceback" not in (captured.out + captured.err)
+
+
+def test_agent_cli_save_writes_redacted_utf8_markdown(monkeypatch, capsys, tmp_path):
+    config = AppConfig(
+        provider="gemini",
+        chat_model="gemini-2.0-flash",
+        embedding_provider="gemini",
+        tavily_key=None,
+        gemini_key="AIza" + "1" * 30,
+    )
+    secret = "sk-or-" + "a" * 30
+    replies = [
+        "Thought: compute\nAction: calculator\nAction Input: 2+2",
+        "Final Answer: café user_id=user-42",
+    ]
+
+    class ScriptedModel:
+        def invoke(self, messages, stop=None):
+            return type("Response", (), {"content": replies.pop(0)})()
+
+    monkeypatch.setattr(agent_cli, "_config", lambda args: config)
+    monkeypatch.setattr(agent_cli, "_model", lambda cfg: ScriptedModel())
+    monkeypatch.setattr(
+        "rag_agent_app.agent.TOOL_FUNCTIONS",
+        {"calculator": lambda value: f"key={secret} user_id=user-42"},
+    )
+
+    target = tmp_path / "runs" / "report.md"
+    assert agent_cli.main([
+        "--ask", "café question", "--save", str(target), "--no-color"
+    ]) == 0
+    content = target.read_text(encoding="utf-8")
+    assert "# Agent run" in content
+    assert "Timestamp:" in content
+    assert "- Provider: gemini" in content
+    assert "- Model: gemini-2.0-flash" in content
+    assert "## Transcript" in content
+    assert "café question" in content
+    assert "café user_id=[REDACTED]" in content
+    assert secret not in content
+    assert "user-42" not in content
+    assert "Traceback" not in capsys.readouterr().out
 
 
 def test_rag_cli_index_and_ask_with_fakes(monkeypatch, capsys, tmp_path):

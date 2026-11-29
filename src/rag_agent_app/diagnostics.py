@@ -70,6 +70,8 @@ def describe_env() -> dict:
     return result
 
 
+USER_ID_PATTERN = re.compile(r"(?i)\b(user[_-]?id)\s*[:=]\s*[\"']?([^,\s;\"']+)")
+
 SECRET_PATTERNS = (
     re.compile(r"sk-or-[A-Za-z0-9_-]+"),
     re.compile(r"sk-[A-Za-z0-9_-]{20,}"),
@@ -82,7 +84,7 @@ def redact_secrets(text: str) -> str:
     result = str(text)
     for pattern in SECRET_PATTERNS:
         result = pattern.sub("[REDACTED]", result)
-    return result
+    return USER_ID_PATTERN.sub(lambda match: f"{match.group(1)}=[REDACTED]", result)
 
 
 class RedactingFilter(logging.Filter):
