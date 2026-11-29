@@ -366,7 +366,11 @@ def render_sidebar() -> bool:
                 if not required_key:
                     raise ValueError("Add an API key in Settings before indexing")
 
-                index = DocumentIndex(build_embeddings(config))
+                index = DocumentIndex(
+                    build_embeddings(config),
+                    chunk_size=int(st.session_state.get("doc_chunk_size", 1000)),
+                    chunk_overlap=int(st.session_state.get("doc_overlap", 150)),
+                )
                 selected = [document for document in st.session_state.documents if document["include"]]
                 saved_paths = []
                 progress = st.progress(0, text="Preparing files")

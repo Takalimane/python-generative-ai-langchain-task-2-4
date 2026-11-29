@@ -85,6 +85,7 @@ def resolved_config() -> AppConfig:
     return replace(
         base,
         provider=provider,
+        chat_model=st.session_state.get("settings_model") or base.chat_model,
         embedding_provider=embedding_provider,
         openrouter_key=st.session_state.api_keys["openrouter"],
         openai_key=st.session_state.api_keys["openai"],
@@ -527,7 +528,7 @@ with chat_col:
                 rag_tool = None
                 if index is not None:
                     retrieval_started = perf_counter()
-                    retrieved = index.retrieve(question, k=5)
+                    retrieved = index.retrieve(question, k=int(st.session_state.get("doc_top_k", 5)))
                     st.session_state.sources = [
                         {
                             "source": safe_external_text(chunk.metadata.get("source", "unknown")),
