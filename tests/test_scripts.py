@@ -29,6 +29,27 @@ def test_secret_scan_detects_realistic_keys(tmp_path):
     assert any("app.py:1: openrouter" in finding for finding in findings)
 
 
+def test_secret_scan_detects_unredacted_ids_and_headers(tmp_path):
+    scan = load_script("scan_secrets")
+    target = tmp_path / "report.md"
+    target.write_text(
+        'user_id="user-8f3a1c2d4e5b" request_id="req-8f3a1c2d4e5b" '
+        'metadata={"limit":50,"remaining":0} Authorization: Bearer '
+        + "abc123def4567890",
+        encoding="utf-8",
+    )
+    findings = scan.scan_directory(tmp_path)
+    labels = {finding.split(": ")[-1] for finding in findings}
+    assert {"user_id", "request_id", "metadata", "bearer"} <= labels
+
+    target.write_text(
+        "user_id=[REDACTED] request_id=[REDACTED] metadata=[REDACTED] "
+        "Authorization: [REDACTED]",
+        encoding="utf-8",
+    )
+    assert scan.scan_directory(tmp_path) == []
+
+
 def test_secret_scan_ignores_local_env_and_placeholders(tmp_path):
     scan = load_script("scan_secrets")
     (tmp_path / ".env").write_text(

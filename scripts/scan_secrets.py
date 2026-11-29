@@ -9,7 +9,22 @@ PATTERNS = {
     "openrouter": re.compile(r"sk-or-[A-Za-z0-9_-]{20,}"),
     "openai": re.compile(r"sk-(?:proj-)?[A-Za-z0-9_-]{20,}"),
     "gemini": re.compile(r"AIza[A-Za-z0-9_-]{35}"),
+    "tavily": re.compile(r"tvly-[A-Za-z0-9_-]{16,}"),
+    "bearer": re.compile(r"Bearer\s+[A-Za-z0-9._-]{16,}", re.IGNORECASE),
     "private_key": re.compile(r"-----BEGIN (?:RSA |EC |OPENSSH |)PRIVATE KEY-----"),
+}
+REDACTION_PATTERNS = {
+    "user_id": re.compile(
+        r"(?i)\buser[_-]?id[\"']?\s*[:=]\s*[\"']?user-[A-Za-z0-9_-]{8,}"
+    ),
+    "request_id": re.compile(
+        r"(?i)\brequest[_-]?id[\"']?\s*[:=]\s*[\"']?req-[A-Za-z0-9_-]{8,}"
+    ),
+    "metadata": re.compile(r"(?i)\bmetadata\s*[:=]\s*\{[^{}\n]{20,}\}"),
+    "header": re.compile(
+        r"(?i)\b(authorization|api[-_]?key|x[-_]?api[-_]?key|cookie|set[-_]?cookie)"
+        r"\s*[:=]\s*(?!\[REDACTED\])[^\s,;]{8,}"
+    ),
 }
 EXCLUDED_DIRS = {
     ".git",
@@ -20,6 +35,7 @@ EXCLUDED_DIRS = {
     "data",
     "node_modules",
 }
+REDACTION_EXCLUDED_DIRS = EXCLUDED_DIRS | {"tests"}
 SCAN_SUFFIXES = {
     "",
     ".cfg",
@@ -60,13 +76,15 @@ def scan_directory(root: Path) -> list[str]:
             text = path.read_text(encoding="utf-8")
         except UnicodeDecodeError:
             continue
+        relative = path.relative_to(root)
+        skip_redaction = any(
+            part in REDACTION_EXCLUDED_DIRS for part in relative.parts[:-1]
+        )
+        patterns = PATTERNS if skip_redaction else {**PATTERNS, **REDACTION_PATTERNS}
         for number, line in enumerate(text.splitlines(), start=1):
-            for label, pattern in PATTERNS.items():
+            for label, pattern in patterns.items():
                 if pattern.search(line):
-                    findings.append(
-                        f"{path.relative_to(root).as_posix()}:{number}: {label}"
-                    )
-                    break
+                    findings.append(f"{relative.as_posix()}:{number}: {label}")
     return findings
 
 
