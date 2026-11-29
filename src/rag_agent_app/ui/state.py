@@ -81,12 +81,11 @@ def add_message(role: str, content: str, sources=None, tool_steps=None) -> None:
         "feedback": None,
         "timestamp": datetime.now().isoformat(),
     }
-    st.session_state.messages.append(message)
-
     conversation = active_conversation()
     if conversation is None:
         conversation_id = new_conversation()
         conversation = st.session_state.conversations[conversation_id]
+    st.session_state.messages.append(message)
     conversation["messages"].append(message)
     if role == "user" and conversation["title"] == "New conversation":
         conversation["title"] = auto_title(content)
