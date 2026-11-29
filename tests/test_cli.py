@@ -30,6 +30,17 @@ def test_agent_cli_help_exposes_required_flags(capsys):
     for flag in ("--ask", "--provider", "--model", "--max-steps", "--no-color", "--mode", "--save"):
         assert flag in output
     assert "default: 8" in output
+    assert "key-aware" in output
+
+
+def test_rag_cli_help_exposes_provider_flags(capsys):
+    try:
+        rag_cli.main(["--help"])
+    except SystemExit as exc:
+        assert exc.code == 0
+    output = capsys.readouterr().out
+    assert "--provider" in output
+    assert "--model" in output
 
 
 def test_agent_cli_one_shot_with_scripted_model(monkeypatch, capsys):

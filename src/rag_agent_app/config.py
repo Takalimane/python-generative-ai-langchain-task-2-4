@@ -14,10 +14,21 @@ class AppConfig:
 
     @classmethod
     def from_env(cls) -> "AppConfig":
-        provider = os.getenv("AI_PROVIDER", "gemini").strip().lower()
+        explicit = os.getenv("AI_PROVIDER")
+        if explicit:
+            provider = explicit.strip().lower()
+        elif os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY"):
+            provider = "gemini"
+        elif os.getenv("OPENROUTER_API_KEY"):
+            provider = "openrouter"
+        elif os.getenv("OPENAI_API_KEY"):
+            provider = "openai"
+        else:
+            provider = "gemini"
         if provider not in {"openai", "gemini", "openrouter"}:
             raise ValueError("AI_PROVIDER must be 'gemini', 'openrouter', or 'openai'")
-        embedding_provider = os.getenv("EMBEDDING_PROVIDER", provider).strip().lower()
+        default_embeddings = "openai" if provider == "openai" else "gemini"
+        embedding_provider = os.getenv("EMBEDDING_PROVIDER", default_embeddings).strip().lower()
         if embedding_provider not in {"openai", "gemini"}:
             raise ValueError("EMBEDDING_PROVIDER must be 'openai' or 'gemini'")
         if provider == "openai":

@@ -51,7 +51,11 @@ def build_parser() -> argparse.ArgumentParser:
         description="Console tool agent with ReAct or native tool-calling mode.",
     )
     parser.add_argument("--ask", metavar="QUESTION", help="answer one question and exit")
-    parser.add_argument("--provider", choices=["gemini", "openrouter", "openai"], help="chat provider")
+    parser.add_argument(
+        "--provider",
+        choices=["gemini", "openrouter", "openai"],
+        help="chat provider (default: key-aware Gemini/OpenRouter/OpenAI)",
+    )
     parser.add_argument("--model", help="chat model name")
     parser.add_argument("--max-steps", type=int, default=8, help="maximum ReAct steps (default: 8)")
     parser.add_argument("--mode", choices=["react", "tools"], default="react", help="agent mode (default: react)")

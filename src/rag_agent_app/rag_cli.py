@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 import sys
+from dataclasses import replace
 from pathlib import Path
 
 from dotenv import load_dotenv
@@ -30,6 +31,12 @@ def build_parser() -> argparse.ArgumentParser:
         help="optional FAISS L2 distance cutoff; passages farther away are discarded",
     )
     parser.add_argument("--index-dir", default=str(INDEX_DIR))
+    parser.add_argument(
+        "--provider",
+        choices=["gemini", "openrouter", "openai"],
+        help="chat provider (default: key-aware Gemini/OpenRouter/OpenAI)",
+    )
+    parser.add_argument("--model", help="chat model name")
     sub = parser.add_subparsers(dest="command")
 
     index_cmd = sub.add_parser("index", help="build a FAISS index from files")
@@ -44,6 +51,10 @@ def build_parser() -> argparse.ArgumentParser:
 
 def _embeddings(args: argparse.Namespace):
     config = AppConfig.from_env()
+    if args.provider:
+        config = replace(config, provider=args.provider)
+    if args.model:
+        config = replace(config, chat_model=args.model)
     return build_embeddings(config), config
 
 

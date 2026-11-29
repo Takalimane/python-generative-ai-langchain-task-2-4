@@ -12,6 +12,28 @@ def test_config_rejects_unknown_provider(monkeypatch):
         AppConfig.from_env()
 
 
+def test_provider_defaults_to_available_key(monkeypatch):
+    for name in (
+        "AI_PROVIDER",
+        "GEMINI_API_KEY",
+        "GOOGLE_API_KEY",
+        "OPENROUTER_API_KEY",
+        "OPENAI_API_KEY",
+    ):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("OPENROUTER_API_KEY", "sk-or-test-key")
+    config = AppConfig.from_env()
+    assert config.provider == "openrouter"
+    assert config.chat_model == "openrouter/free"
+
+
+def test_gemini_key_wins_over_openrouter_when_unconfigured(monkeypatch):
+    for name in ("AI_PROVIDER", "OPENROUTER_API_KEY", "OPENAI_API_KEY"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("GEMINI_API_KEY", "AIza" + "1" * 30)
+    assert AppConfig.from_env().provider == "gemini"
+
+
 def test_openrouter_free_router_config(monkeypatch):
     monkeypatch.setenv("AI_PROVIDER", "openrouter")
     monkeypatch.setenv("OPENROUTER_MODEL", "openrouter/free")
