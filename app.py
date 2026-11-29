@@ -15,6 +15,7 @@ from langchain_core.tools import StructuredTool
 
 from src.rag_agent_app.agent import build_agent
 from src.rag_agent_app.config import AppConfig
+from src.rag_agent_app.demo import demo_enabled, demo_state_from_query, seed_demo_state
 from src.rag_agent_app.providers import build_chat_model
 from src.rag_agent_app.rag import REBUILD_HINT, DocumentIndex
 from src.rag_agent_app.tools import web_search
@@ -51,7 +52,14 @@ from src.rag_agent_app.ui.state import (
 )
 
 
-load_dotenv()
+_demo_enabled = demo_enabled()
+_requested_demo_state = demo_state_from_query(st.query_params)
+if _requested_demo_state and not _demo_enabled:
+    st.error("Demo state refused: set KS_DEMO=1 explicitly.")
+    st.stop()
+
+if not _demo_enabled:
+    load_dotenv()
 install_redacting_logs()
 st.set_page_config(
     page_title="Knowledge Studio",
@@ -60,6 +68,8 @@ st.set_page_config(
     initial_sidebar_state="auto",
 )
 init_app_state()
+if _requested_demo_state:
+    seed_demo_state(_requested_demo_state, st.session_state)
 st.markdown(knowledge_studio_css(), unsafe_allow_html=True)
 
 if "messages" not in st.session_state:
@@ -294,6 +304,44 @@ st.markdown(
       .topbar { padding: 0 0.8rem; margin-left: -0.8rem; margin-right: -0.8rem; }
       .welcome { margin-top: 8vh; }
       .prompt-grid { grid-template-columns: 1fr; }
+    }
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --ink: #edf0f6;
+        --muted: #a8afbd;
+        --line: #30343d;
+        --surface: #1d2028;
+        --surface-2: #171922;
+        --brand: #8c8cff;
+        --brand-soft: #29294a;
+      }
+      html, body, [class*="css"] { color: var(--ink); }
+      [data-testid="stAppViewContainer"] { background: #111318; }
+      [data-testid="stSidebar"] {
+        background: #171922;
+        border-right: 1px solid #30343d;
+      }
+      [data-testid="stChatInput"] {
+        background: #1d2028;
+        border-color: #30343d;
+        box-shadow: none;
+      }
+      [data-testid="stChatInput"] textarea { color: var(--ink); }
+      .topbar { background: #111318; border-bottom-color: #30343d; }
+      .brand-name, .workspace-title { color: var(--ink); }
+      .side-section { border-top-color: #30343d; }
+      .side-label { color: var(--muted); }
+      .new-chat, .document-row, .source-card, .empty-sources {
+        background: #1d2028;
+        border-color: #30343d;
+      }
+      .document-row strong { color: var(--ink); }
+      .document-row span, .source-page, .source-excerpt,
+      .composer-status, .empty-sources { color: var(--muted); }
+      .source-count { background: #29294a; color: #a8afbd; }
+      .source-card:hover { border-color: #4b5060; }
+      .ks-topbar { background: #111318; border-bottom-color: #30343d; }
+      .ks-brand { color: var(--ink); }
     }
     </style>
     """,
