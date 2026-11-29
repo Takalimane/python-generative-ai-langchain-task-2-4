@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 import re
 from dataclasses import dataclass
 from typing import Callable, Mapping, Sequence
@@ -13,6 +14,11 @@ from .tools import run_tool
 FINAL_TOKEN = "Final Answer:"
 NOT_FOUND_MESSAGE = "The uploaded documents don't contain enough information to answer that."
 STOP_SEQUENCES = ["\nObservation:", "\nObservation"]
+DEFAULT_TOOL_TIMEOUTS = {
+    "calculator": 2.0,
+    "local_file_reader": 5.0,
+    "web_search": 20.0,
+}
 
 PARSE_RETRY_HINT = (
     "Observation: Invalid format. Use exactly one of:\n"
@@ -120,6 +126,7 @@ class ReActLoop:
         max_steps: int = 8,
         tool_timeout: float = 5.0,
         observation_chars: int = 400,
+        tool_timeouts: Mapping[str, float] | None = None,
     ) -> None:
         self.model = model
         self.tools = tools
@@ -127,7 +134,21 @@ class ReActLoop:
         self.max_steps = max_steps
         self.tool_timeout = tool_timeout
         self.observation_chars = observation_chars
+        self.tool_timeouts = dict(DEFAULT_TOOL_TIMEOUTS)
+        if tool_timeouts:
+            self.tool_timeouts.update(tool_timeouts)
         self.steps: list[StepRecord] = []
+
+    def _timeout_for(self, tool: str) -> float:
+        aliases = {"web_search": "TOOL_TIMEOUT_WEB"}
+        env_name = aliases.get(tool, "TOOL_TIMEOUT_" + re.sub(r"[^A-Z0-9]+", "_", tool.upper()))
+        raw = os.getenv(env_name)
+        if raw:
+            try:
+                return max(0.05, float(raw))
+            except ValueError:
+                pass
+        return self.tool_timeouts.get(tool, self.tool_timeout)
 
     def _call_model(self, messages: Sequence[dict]) -> str:
         invoke = getattr(self.model, "invoke", None)
@@ -207,7 +228,11 @@ class ReActLoop:
                     )
                 else:
                     try:
-                        observation = run_tool(tool, parsed.action_input, timeout=self.tool_timeout)
+                        observation = run_tool(
+                            tool,
+                            parsed.action_input,
+                            timeout=self._timeout_for(parsed.action),
+                        )
                     except Exception as exc:
                         observation = f"Tool error: {type(exc).__name__}"
 

@@ -116,7 +116,12 @@ def test_tool_timeout_returns_graceful_error():
         "Thought: slow\nAction: calculator\nAction Input: slow",
         f"{FINAL_TOKEN} done",
     ])
-    loop = ReActLoop(model, {"calculator": slow}, "system", tool_timeout=0.05)
+    loop = ReActLoop(
+        model,
+        {"calculator": slow},
+        "system",
+        tool_timeouts={"calculator": 0.05},
+    )
     assert loop.run("q") == "done"
     assert "timed out" in loop.steps[0].observation
 
@@ -238,3 +243,56 @@ def test_step_limit_returns_best_partial_answer():
     assert answer.lower().startswith("step limit")
     assert "64" in answer
     assert any("Step limit" in event for event in events)
+
+
+def test_per_tool_timeouts_are_honoured(monkeypatch):
+    import rag_agent_app.react as react
+
+    monkeypatch.delenv("TOOL_TIMEOUT_WEB", raising=False)
+    seen: list[tuple[str, float]] = []
+    monkeypatch.setattr(
+        react,
+        "run_tool",
+        lambda tool, value, timeout: seen.append((value, timeout)) or "ok",
+    )
+    model = ScriptedModel([
+        "Thought: calc\nAction: calculator\nAction Input: 1+1",
+        "Thought: read\nAction: local_file_reader\nAction Input: notes.txt",
+        "Thought: search\nAction: web_search\nAction Input: python",
+        f"{FINAL_TOKEN} done",
+    ])
+    loop = ReActLoop(
+        model,
+        {
+            "calculator": lambda value: "2",
+            "local_file_reader": lambda value: "notes",
+            "web_search": lambda value: "results",
+        },
+        "system",
+        max_steps=4,
+    )
+    assert loop.run("q") == "done"
+    assert seen == [
+        ("1+1", 2.0),
+        ("notes.txt", 5.0),
+        ("python", 20.0),
+    ]
+
+
+def test_web_timeout_is_configurable_from_env(monkeypatch):
+    import rag_agent_app.react as react
+
+    monkeypatch.setenv("TOOL_TIMEOUT_WEB", "7.5")
+    seen: list[float] = []
+    monkeypatch.setattr(
+        react,
+        "run_tool",
+        lambda tool, value, timeout: seen.append(timeout) or "ok",
+    )
+    model = ScriptedModel([
+        "Thought: search\nAction: web_search\nAction Input: python",
+        f"{FINAL_TOKEN} done",
+    ])
+    loop = ReActLoop(model, {"web_search": lambda value: "results"}, "system", max_steps=2)
+    assert loop.run("q") == "done"
+    assert seen == [7.5]

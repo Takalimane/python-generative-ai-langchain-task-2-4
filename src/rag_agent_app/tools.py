@@ -8,6 +8,7 @@ import operator
 import queue
 import re
 import threading
+import time
 from pathlib import Path
 from typing import Callable
 
@@ -158,20 +159,71 @@ def read_local_file(path: str) -> str:
         return f"Error: could not read file: {exc}"
 
 
-def web_search(query: str, tavily_key: str | None = None, max_results: int = 5) -> str:
-    """Search the live web. Uses Tavily when a key is supplied, else DuckDuckGo."""
-    try:
+def _ddgs_text(query: str, timeout: float, max_results: int) -> list[dict]:
+    from ddgs import DDGS
+
+    with DDGS(timeout=timeout) as client:
+        return client.text(query, max_results=max_results)
+
+
+def _is_transient_error(exc: Exception) -> bool:
+    text = f"{type(exc).__name__} {exc}".lower()
+    return bool(re.search(r"timeout|timed out|connect|rate|temporar|429|502|503|504", text))
+
+
+def _retry_web_search(operation: Callable[[], str], sleep: Callable[[float], None]) -> str:
+    for attempt in range(2):
+        try:
+            return operation()
+        except Exception as exc:
+            if attempt == 0 and _is_transient_error(exc):
+                sleep(1.0)
+                continue
+            raise
+    return ""
+
+
+def _format_search_results(items, backend: str) -> str:
+    lines: list[str] = []
+    for item in items or []:
+        if not isinstance(item, dict):
+            lines.append(f"- {item}")
+            continue
+        title = str(item.get("title") or "").replace("\n", " ").strip()
+        body = str(item.get("body") or item.get("content") or item.get("snippet") or "").replace("\n", " ").strip()
+        url = str(item.get("href") or item.get("url") or "").strip()
+        line = f"- {title}: {body}" if title or body else "- result"
+        if url:
+            line += f" ({url})"
+        lines.append(line)
+    if not lines:
+        return f"{backend}: no results"
+    return f"{backend}: " + " ".join(lines)
+
+
+def web_search(
+    query: str,
+    tavily_key: str | None = None,
+    max_results: int = 5,
+    timeout: float = 20.0,
+    sleep: Callable[[float], None] | None = None,
+) -> str:
+    """Search the live web. Uses Tavily when a key is supplied, else ddgs."""
+    backend = "tavily" if tavily_key else "ddgs"
+
+    def operation() -> str:
         if tavily_key:
-            from langchain_community.tools.tavily_search import TavilySearchResults
+            from langchain_tavily import TavilySearch
 
-            search = TavilySearchResults(max_results=max_results, tavily_api_key=tavily_key)
-        else:
-            from langchain_community.tools import DuckDuckGoSearchRun
+            search = TavilySearch(max_results=max_results, tavily_api_key=tavily_key)
+            return _format_search_results(search.invoke(query), backend)
+        return _format_search_results(_ddgs_text(query, timeout, max_results), backend)
 
-            search = DuckDuckGoSearchRun()
-        return redact_secrets(str(search.invoke(query)))
+    try:
+        return redact_secrets(_retry_web_search(operation, sleep or time.sleep))
     except Exception as exc:
-        return f"Web search error: {type(exc).__name__}"
+        reason = "transient failure" if _is_transient_error(exc) else type(exc).__name__
+        return f"Web search error ({backend}): {reason}"
 
 
 def run_tool(tool: Callable[[str], str], argument: str, timeout: float = 5.0) -> str:
