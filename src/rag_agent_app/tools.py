@@ -183,22 +183,67 @@ def _retry_web_search(operation: Callable[[], str], sleep: Callable[[float], Non
     return ""
 
 
-def _format_search_results(items, backend: str) -> str:
-    lines: list[str] = []
-    for item in items or []:
-        if not isinstance(item, dict):
-            lines.append(f"- {item}")
-            continue
-        title = str(item.get("title") or "").replace("\n", " ").strip()
-        body = str(item.get("body") or item.get("content") or item.get("snippet") or "").replace("\n", " ").strip()
-        url = str(item.get("href") or item.get("url") or "").strip()
-        line = f"- {title}: {body}" if title or body else "- result"
-        if url:
+def _compact_text(value, limit: int = 240) -> str:
+    text = re.sub(r"\s+", " ", str(value or "")).strip()
+    if len(text) > limit:
+        return text[:limit].rstrip() + "..."
+    return text
+
+
+def _first_value(item: dict, keys: tuple[str, ...]) -> str:
+    for key in keys:
+        value = item.get(key)
+        if value not in (None, "", [], {}):
+            return str(value)
+    return ""
+
+
+def _is_result_dict(item: dict) -> bool:
+    return any(
+        key in item
+        for key in ("title", "name", "url", "href", "link", "content", "body", "snippet", "description")
+    )
+
+
+def _format_result_item(item, position: int) -> str:
+    if isinstance(item, dict):
+        title = _compact_text(_first_value(item, ("title", "name")), 160)
+        url = _compact_text(_first_value(item, ("url", "href", "link")), 200)
+        snippet = _compact_text(
+            _first_value(item, ("content", "body", "snippet", "description"))
+        )
+        label = title or url or "Result"
+        line = f"{position}. {label}"
+        if url and url != label:
             line += f" ({url})"
-        lines.append(line)
-    if not lines:
-        return f"{backend}: no results"
-    return f"{backend}: " + " ".join(lines)
+        return f"{line}: {snippet}" if snippet else line
+    text = _compact_text(item)
+    return f"{position}. {text}" if text else ""
+
+
+def _format_search_results(payload, backend: str) -> str:
+    answer = ""
+    items = payload
+    if isinstance(payload, dict):
+        answer = _compact_text(payload.get("answer"), 300)
+        items = payload.get("results")
+        if not items:
+            items = payload.get("data") or payload.get("items")
+        if not items and not answer and _is_result_dict(payload):
+            items = [payload]
+    elif isinstance(payload, str):
+        items = [payload] if payload.strip() else []
+
+    parts: list[str] = []
+    if answer:
+        parts.append(f"Answer: {answer}")
+    for position, item in enumerate(list(items or [])[:5], start=1):
+        line = _format_result_item(item, position)
+        if line:
+            parts.append(line)
+    if not parts:
+        return f"{backend}: No results found"
+    return f"{backend}: " + " ".join(parts)
 
 
 def web_search(

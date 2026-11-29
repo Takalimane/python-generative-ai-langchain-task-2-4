@@ -36,6 +36,23 @@ FINAL_NUDGE = (
     "Observation: The last tool result looks successful. "
     "If it answers the question, reply with Final Answer: <answer> now."
 )
+FAILURE_CLAIMS = {
+    "local_file_reader": (
+        "could not be read",
+        "couldn't be read",
+        "cannot be read",
+        "failed to read",
+        "unable to read",
+        "not readable",
+    ),
+    "web_search": (
+        "not found",
+        "no results",
+        "could not find",
+        "couldn't find",
+    ),
+}
+ERROR_PREFIXES = ("Error", "Tool error", "Unknown tool", "Observation:")
 
 
 @dataclass(frozen=True)
@@ -60,6 +77,55 @@ def strip_model_invented_observations(text: str) -> str:
         if _OBSERVATION_LINE.match(line):
             return "\n".join(lines[:index]).rstrip()
     return str(text).strip()
+
+
+_FILE_REFERENCE = re.compile(r"\b(?:read|open)\s+(?:the\s+)?[`\"']?([^\s,;]+)", re.IGNORECASE)
+_SEARCH_HINT = re.compile(r"\b(search|look up|latest|current)\b", re.IGNORECASE)
+_CALC_HINT = re.compile(r"\b(calculate|compute|how many days)\b", re.IGNORECASE)
+
+
+def _as_observation(text: str) -> str:
+    value = str(text).strip()
+    if _OBSERVATION_LINE.match(value):
+        return value
+    return f"Observation: {value}"
+
+
+def _has_real_content(observation: str) -> bool:
+    value = str(observation).strip()
+    if not value or value.startswith(ERROR_PREFIXES):
+        return False
+    lowered = value.lower().removeprefix("observation:").strip()
+    return bool(lowered) and "no results found" not in lowered and not lowered.endswith("no results")
+
+
+def _required_steps(question: str) -> list[tuple[str, str]]:
+    steps: list[tuple[str, str]] = []
+    for match in _FILE_REFERENCE.finditer(question):
+        target = match.group(1).strip("\"'`.,;:!?")
+        if target.lower().startswith("workspace/") or target.lower().endswith(
+            (".txt", ".md", ".pdf", ".csv")
+        ):
+            steps.append(("local_file_reader", f"read {target}"))
+    if _SEARCH_HINT.search(question):
+        steps.append(("web_search", "web search"))
+    if _CALC_HINT.search(question):
+        steps.append(("calculator", "calculation"))
+    unique: list[tuple[str, str]] = []
+    for step in steps:
+        if step not in unique:
+            unique.append(step)
+    return unique
+
+
+def _has_unsupported_failure_claim(
+    answer: str, missing_steps: list[tuple[str, str]]
+) -> bool:
+    lowered = answer.lower()
+    for tool, _label in missing_steps:
+        if any(phrase in lowered for phrase in FAILURE_CLAIMS.get(tool, ())):
+            return True
+    return False
 
 
 def _clean_value(value: str) -> str:
@@ -173,8 +239,7 @@ class ReActLoop:
         useful = [
             step.observation
             for step in self.steps
-            if step.observation
-            and not step.observation.startswith(("Error", "Tool error", "Unknown tool", "Observation:"))
+            if _has_real_content(step.observation)
         ]
         seen: list[str] = []
         for item in useful:
@@ -203,12 +268,38 @@ class ReActLoop:
         ]
         parse_errors = 0
         attempts: dict[tuple[str, str], int] = {}
+        successful_keys: set[tuple[str, str]] = set()
+        final_nudges: set[str] = set()
+        required_steps = _required_steps(safe_question)
 
         for _step_number in range(1, self.max_steps + 1):
             raw = self._call_model(messages)
             cleaned = strip_model_invented_observations(raw)
             parsed = parse_react_step(cleaned)
             if parsed.final_answer is not None:
+                executed = {step.action for step in self.steps}
+                missing = [
+                    (tool, label)
+                    for tool, label in required_steps
+                    if tool not in executed
+                ]
+                if missing:
+                    tool, label = missing[0]
+                    if label not in final_nudges:
+                        final_nudges.add(label)
+                        hint = (
+                            f"Observation: You have not completed: {label}. "
+                            "Do it, or explain why it is impossible."
+                        )
+                        messages.append({"role": "assistant", "content": cleaned})
+                        messages.append({"role": "user", "content": hint})
+                        say(hint)
+                        continue
+                    if _has_unsupported_failure_claim(parsed.final_answer, missing):
+                        return (
+                            f"You have not completed: {label}. "
+                            "Do it, or explain why it is impossible."
+                        )
                 return parsed.final_answer
 
             if not parsed.action:
@@ -223,9 +314,10 @@ class ReActLoop:
 
             parse_errors = 0
             key = (parsed.action, parsed.action_input)
-            attempts[key] = attempts.get(key, 0) + 1
+            previous_attempts = attempts.get(key, 0)
+            attempts[key] = previous_attempts + 1
 
-            if attempts[key] >= 2:
+            if previous_attempts and key in successful_keys:
                 observation = REPEAT_HINT
             else:
                 tool = self.tools.get(parsed.action)
@@ -254,19 +346,22 @@ class ReActLoop:
                 observation=observation,
             )
             self.steps.append(record)
+            observation_message = _as_observation(observation)
             messages.append({"role": "assistant", "content": cleaned})
-            messages.append({"role": "user", "content": f"Observation: {observation}"})
+            messages.append({"role": "user", "content": observation_message})
 
-            successful = not observation.startswith(
-                ("Error", "Tool error", "Unknown tool", "Observation:")
-            )
-            if successful and attempts[key] == 1:
-                messages.append({"role": "system", "content": FINAL_NUDGE})
+            successful = _has_real_content(observation)
+            if successful:
+                successful_keys.add(key)
+                if attempts[key] == 1:
+                    messages.append({"role": "system", "content": FINAL_NUDGE})
+            else:
+                successful_keys.discard(key)
 
             say(f"Thought: {parsed.thought}" if parsed.thought else "Thought: (not provided)")
             say(f"Action: {parsed.action}")
             say(f"Action Input: {parsed.action_input}")
-            say(f"Observation: {observation}")
+            say(observation_message)
 
         say(f"Step limit ({self.max_steps}) reached; using the best partial answer.")
         return self._partial_answer()

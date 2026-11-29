@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import pytest
 
+from rag_agent_app.agent import REACT_SYSTEM_PROMPT
 from rag_agent_app.react import (
     FINAL_NUDGE,
     FINAL_TOKEN,
@@ -304,3 +305,102 @@ def test_web_timeout_is_configurable_from_env(monkeypatch):
     loop = ReActLoop(model, {"web_search": lambda value: "results"}, "system", max_steps=2)
     assert loop.run("q") == "done"
     assert seen == [7.5]
+
+
+def test_observation_prefix_is_not_doubled():
+    model = ScriptedModel([
+        "Thought: compute\nAction: calculator\nAction Input: 2+2",
+        "Thought: compute again\nAction: calculator\nAction Input: 2+2",
+        f"{FINAL_TOKEN} 4",
+    ])
+    events: list[str] = []
+    loop = ReActLoop(model, {"calculator": lambda value: "4"}, "system", max_steps=3)
+    assert loop.run("q", emit=events.append) == "4"
+
+    all_messages = [
+        message["content"] for turn in model.seen for message in turn
+    ]
+    assert all("Observation: Observation:" not in message for message in all_messages)
+    assert all("Observation: Observation:" not in event for event in events)
+    assert any("You already tried" in event for event in events)
+
+
+def test_repeat_after_error_or_empty_result_is_allowed():
+    calculator_calls: list[str] = []
+    web_calls: list[str] = []
+
+    def calculator(value: str) -> str:
+        calculator_calls.append(value)
+        return "Error: broken" if len(calculator_calls) == 1 else "4"
+
+    def web(value: str) -> str:
+        web_calls.append(value)
+        return "web_search: No results found" if len(web_calls) == 1 else "results"
+
+    model = ScriptedModel([
+        "Thought: compute\nAction: calculator\nAction Input: 2+2",
+        "Thought: retry\nAction: calculator\nAction Input: 2+2",
+        "Thought: search\nAction: web_search\nAction Input: python",
+        "Thought: retry\nAction: web_search\nAction Input: python",
+        f"{FINAL_TOKEN} done",
+    ])
+    loop = ReActLoop(
+        model,
+        {"calculator": calculator, "web_search": web},
+        "system",
+        max_steps=5,
+    )
+    assert loop.run("q") == "done"
+    assert calculator_calls == ["2+2", "2+2"]
+    assert web_calls == ["python", "python"]
+    assert loop.steps[0].observation.startswith("Error")
+    assert loop.steps[1].observation == "4"
+    assert "No results found" in loop.steps[2].observation
+    assert loop.steps[3].observation == "results"
+
+
+def test_final_answer_requires_unexecuted_file_read():
+    question = "Read workspace/notes.txt and summarise it."
+    model = ScriptedModel([
+        f"{FINAL_TOKEN} The file could not be read.",
+        "Thought: read now\nAction: local_file_reader\nAction Input: workspace/notes.txt",
+        f"{FINAL_TOKEN} The file says Aurora is a research project.",
+    ])
+    events: list[str] = []
+    calls: list[str] = []
+    loop = ReActLoop(
+        model,
+        {"local_file_reader": lambda value: calls.append(value) or "Aurora is a research project."},
+        "system",
+        max_steps=3,
+    )
+    answer = loop.run(question, emit=events.append)
+
+    assert calls == ["workspace/notes.txt"]
+    assert answer == "The file says Aurora is a research project."
+    assert sum("You have not completed" in event for event in events) == 1
+    assert any(
+        "You have not completed: read workspace/notes.txt. Do it, or explain why it is impossible."
+        in event
+        for event in events
+    )
+
+
+def test_final_answer_never_accepts_failure_claim_for_unexecuted_tool():
+    model = ScriptedModel([
+        f"{FINAL_TOKEN} The file could not be read.",
+        f"{FINAL_TOKEN} The file could not be read.",
+    ])
+    events: list[str] = []
+    loop = ReActLoop(model, {}, "system", max_steps=3)
+    answer = loop.run("Read workspace/notes.txt and summarise it.", emit=events.append)
+
+    assert answer.startswith("You have not completed: read workspace/notes.txt")
+    assert "could not be read" not in answer
+    assert sum("You have not completed" in event for event in events) == 1
+
+
+def test_react_prompt_requires_evidence_for_search_and_file_claims():
+    assert "Quote the exact version or facts found in search results" in REACT_SYSTEM_PROMPT
+    assert 'Say "not found" only after a real web_search returned nothing useful' in REACT_SYSTEM_PROMPT
+    assert "Only claim a file could not be read after local_file_reader was actually called" in REACT_SYSTEM_PROMPT
