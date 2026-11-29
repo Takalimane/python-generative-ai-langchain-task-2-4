@@ -76,12 +76,20 @@ def test_apptest_streaming_answer():
     app.session_state["api_keys"]["gemini"] = "AIza012345678901234567890"
     app.session_state["document_index"] = _FakeIndex()
     app.session_state["chat_model_override"] = _FakeModel()
+    app.session_state["sources"] = [
+        {
+            "source": "notes.pdf",
+            "page": 0,
+            "excerpt": "A relevant document passage.",
+        }
+    ]
     app.run()
 
     app.chat_input(key="main_chat_input").set_value("Summarize the notes").run()
 
     markdown = " ".join(element.value for element in app.markdown)
     assert "Grounded" in markdown or "answer" in markdown
+    assert "<details" in markdown and "<summary>Show excerpt</summary>" in markdown
     assert app.session_state["is_streaming"] is False
 
 

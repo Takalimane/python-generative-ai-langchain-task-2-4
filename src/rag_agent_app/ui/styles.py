@@ -262,17 +262,29 @@ def knowledge_studio_css() -> str:
     .ks-relevance-fill { height: 100%; background: var(--ks-accent); }
     .ks-source-excerpt {
       color: var(--ks-muted); font-size: 0.74rem; line-height: 1.5;
-      margin-top: 7px; display: -webkit-box;
+      margin-top: 7px;
+    }
+    .ks-source-details summary {
+      cursor: pointer; color: var(--ks-accent);
+      font-size: 0.7rem; list-style: none;
+    }
+    .ks-source-details summary::-webkit-details-marker { display: none; }
+    .ks-source-details summary::after { content: " ▸"; }
+    .ks-source-details[open] summary::after { content: " ▾"; }
+    .ks-source-excerpt-body {
+      margin-top: 6px; display: -webkit-box;
       -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden;
     }
+    .ks-source-details[open] .ks-source-excerpt-body {
+      display: block; -webkit-line-clamp: unset;
+    }
     .ks-source-actions { margin-top: 6px; display: flex; gap: 6px; }
-    .ks-btn-showmore, .ks-btn-copy-excerpt {
+    .ks-btn-copy-excerpt {
       background: none; border: 1px solid var(--ks-border);
-      color: var(--ks-accent); border-radius: 6px;
+      color: var(--ks-text); border-radius: 6px;
       padding: 3px 8px; font-size: 0.7rem; cursor: pointer;
     }
-    .ks-btn-showmore:hover, .ks-btn-copy-excerpt:hover { background: var(--ks-accent-soft); }
-    .ks-btn-copy-excerpt { color: var(--ks-text); }
+    .ks-btn-copy-excerpt:hover { background: var(--ks-accent-soft); }
 
     .ks-empty-sources {
       border: 1px dashed var(--ks-border); border-radius: 12px;

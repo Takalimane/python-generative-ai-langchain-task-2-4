@@ -477,7 +477,12 @@ with chat_col:
                               <span class="ks-source-loc">{safe_location}</span>
                             </div>
                           </div>
-                          <div class="ks-source-excerpt">{excerpt}</div>
+                          <div class="ks-source-excerpt">
+                            <details class="ks-source-details">
+                              <summary>Show excerpt</summary>
+                              <div class="ks-source-excerpt-body">{excerpt}</div>
+                            </details>
+                          </div>
                         </div>
                         """,
                         unsafe_allow_html=True,
@@ -803,9 +808,6 @@ with source_col:
 
                 relevance_pct = max(20, 100 - (global_idx * 15))
 
-                expanded_key = f"source_expanded_{global_idx}"
-                is_expanded = bool(st.session_state.get(expanded_key, False))
-
                 st.markdown(
                     f"""
                     <div class="{card_cls}">
@@ -817,10 +819,13 @@ with source_col:
                         </div>
                       </div>
                       <div class="ks-relevance"><div class="ks-relevance-fill" style="width: {relevance_pct}%"></div></div>
-                      <div class="ks-source-excerpt{' expanded' if is_expanded else ''}">{excerpt}</div>
+                      <div class="ks-source-excerpt">
+                        <details class="ks-source-details">
+                          <summary>Show excerpt</summary>
+                          <div class="ks-source-excerpt-body">{excerpt}</div>
+                        </details>
+                      </div>
                       <div class="ks-source-actions">
-                        <button class="ks-btn-showmore"
-                          onclick="this.parentElement.parentElement.querySelector('.ks-source-excerpt').classList.toggle('expanded');this.textContent=this.textContent==='Show more'?'Show less':'Show more';">{'Show less' if is_expanded else 'Show more'}</button>
                         <button class="ks-btn-copy-excerpt"
                           onclick="navigator.clipboard.writeText(decodeURIComponent(escape('{html.escape(excerpt_raw)}')))">Copy excerpt</button>
                       </div>
