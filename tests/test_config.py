@@ -113,7 +113,8 @@ def test_explicit_embedding_key_is_required(monkeypatch):
         )
 
 
-def test_gemini_403_falls_back_to_local_without_printing_key(monkeypatch):
+@pytest.mark.parametrize("status", ["403", "404", "429"])
+def test_gemini_unavailable_falls_back_to_local_without_printing_key(monkeypatch, status):
     config = AppConfig(
         provider="gemini",
         chat_model="gemini-2.0-flash",
@@ -130,7 +131,9 @@ def test_gemini_403_falls_back_to_local_without_printing_key(monkeypatch):
         providers,
         "build_embeddings",
         lambda selected, notice=None: FakeEmbeddings(
-            error=RuntimeError("403 user sk-or-secret-value lacks permission")
+            error=RuntimeError(
+                f"{status} user sk-or-secret-value lacks embedding access"
+            )
         ),
     )
     monkeypatch.setattr(providers, "_local_bundle", lambda selected, notice=None: local_bundle)
@@ -140,7 +143,7 @@ def test_gemini_403_falls_back_to_local_without_printing_key(monkeypatch):
 
     assert bundle.spec.backend == "local"
     assert bundle.spec.dimension == 4
-    assert "403" in " ".join(notices)
+    assert status in " ".join(notices)
     assert "secret-value" not in " ".join(notices)
 
 

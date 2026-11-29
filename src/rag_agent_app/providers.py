@@ -190,8 +190,9 @@ def _is_embedding_unavailable(exc: Exception) -> bool:
     status = str(getattr(exc, "status_code", "") or "")
     text = f"{status} {exc}".lower()
     return (
-        status in {"403", "429"}
+        status in {"403", "404", "429"}
         or "403" in text
+        or "404" in text
         or "429" in text
         or "free tier" in text
         or "permission" in text

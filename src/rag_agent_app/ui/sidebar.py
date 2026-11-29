@@ -310,6 +310,18 @@ def render_sidebar() -> bool:
         )
 
         st.markdown("#### Knowledge base")
+        active_index = st.session_state.get("document_index")
+        active_spec = getattr(active_index, "spec", None)
+        selected_backend = st.session_state.get("embedding_backend", "auto")
+        if active_spec is not None and selected_backend not in {"auto", active_spec.backend}:
+            st.caption(
+                f"Embeddings: indexed {active_spec.backend} · selected {selected_backend} "
+                "(re-index required)"
+            )
+        elif active_spec is not None:
+            st.caption(f"Embeddings: {active_spec.backend} · {active_spec.model}")
+        else:
+            st.caption(f"Embeddings: {selected_backend}")
         uploaded = st.file_uploader(
             "Upload documents",
             type=["pdf", "txt", "md", "csv"],
