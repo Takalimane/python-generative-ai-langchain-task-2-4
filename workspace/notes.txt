@@ -1,0 +1,6 @@
+Weekly engineering notes
+
+This week we completed the document retrieval pipeline and verified citations.
+The agent now exposes web search, calculator, and a sandboxed file reader.
+All API keys stay in environment variables and are never printed or logged.
+Next week: add responsive screenshots and finish the requirement mapping table.

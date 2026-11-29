@@ -67,13 +67,23 @@ def describe_env() -> dict:
     return result
 
 
+SECRET_PATTERNS = (
+    re.compile(r"sk-or-[A-Za-z0-9_-]+"),
+    re.compile(r"sk-[A-Za-z0-9_-]{20,}"),
+    re.compile(r"AIza[0-9A-Za-z_-]{20,}"),
+    re.compile(r"Bearer\s+\S+", re.IGNORECASE),
+)
+
+
+def redact_secrets(text: str) -> str:
+    result = str(text)
+    for pattern in SECRET_PATTERNS:
+        result = pattern.sub("[REDACTED]", result)
+    return result
+
+
 class RedactingFilter(logging.Filter):
-    PATTERNS = (
-        re.compile(r"sk-or-[A-Za-z0-9_-]+"),
-        re.compile(r"sk-[A-Za-z0-9_-]{20,}"),
-        re.compile(r"AIza[0-9A-Za-z_-]{20,}"),
-        re.compile(r"Bearer\s+\S+", re.IGNORECASE),
-    )
+    PATTERNS = SECRET_PATTERNS
 
     def filter(self, record: logging.LogRecord) -> bool:
         message = record.getMessage()

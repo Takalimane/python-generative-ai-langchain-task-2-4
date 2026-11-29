@@ -1,9 +1,18 @@
+"""Safe tools shared by the console agent and the Streamlit UI."""
+
+from __future__ import annotations
+
 import ast
 import math
 import operator
+import queue
+import threading
 from pathlib import Path
+from typing import Callable
 
 from langchain_core.tools import StructuredTool
+
+from .diagnostics import redact_secrets
 
 
 ALLOWED_ROOT = (Path.cwd() / "workspace").resolve()
@@ -49,6 +58,9 @@ def calculate(expression: str) -> str:
                 right = evaluate(node.right)
                 if not isinstance(right, (int, float)) or abs(float(right)) > 1000:
                     raise ValueError("Exponent is too large")
+                base = evaluate(node.left)
+                if isinstance(base, (int, float)) and abs(float(base)) > 1000 and abs(float(right)) > 100:
+                    raise ValueError("Exponent is too large")
             return operators[type(node.op)](evaluate(node.left), evaluate(node.right))
         if isinstance(node, ast.UnaryOp) and type(node.op) in operators:
             return operators[type(node.op)](evaluate(node.operand))
@@ -65,7 +77,7 @@ def calculate(expression: str) -> str:
 
     try:
         return str(evaluate(ast.parse(expression, mode="eval").body))
-    except (SyntaxError, ZeroDivisionError, ValueError, TypeError) as exc:
+    except (SyntaxError, ZeroDivisionError, ValueError, TypeError, OverflowError) as exc:
         return f"Calculator error: {exc}"
 
 
@@ -91,12 +103,49 @@ def read_local_file(path: str) -> str:
     if candidate.stat().st_size > 200_000:
         return "Error: file exceeds the 200 KB reading limit"
     try:
-        return candidate.read_text(encoding="utf-8")
+        return redact_secrets(candidate.read_text(encoding="utf-8"))
     except (OSError, UnicodeDecodeError) as exc:
         return f"Error: could not read file: {exc}"
 
 
-def build_core_tools():
+def web_search(query: str, tavily_key: str | None = None, max_results: int = 5) -> str:
+    """Search the live web. Uses Tavily when a key is supplied, else DuckDuckGo."""
+    try:
+        if tavily_key:
+            from langchain_community.tools.tavily_search import TavilySearchResults
+
+            search = TavilySearchResults(max_results=max_results, tavily_api_key=tavily_key)
+        else:
+            from langchain_community.tools import DuckDuckGoSearchRun
+
+            search = DuckDuckGoSearchRun()
+        return redact_secrets(str(search.invoke(query)))
+    except Exception as exc:
+        return f"Web search error: {type(exc).__name__}"
+
+
+def run_tool(tool: Callable[[str], str], argument: str, timeout: float = 5.0) -> str:
+    """Call a tool with a wall-clock timeout (thread-based, Windows-safe)."""
+    result: queue.Queue[str] = queue.Queue(maxsize=1)
+
+    def worker() -> None:
+        try:
+            result.put(str(tool(argument)))
+        except Exception as exc:
+            result.put(f"Tool error: {type(exc).__name__}: {exc}")
+
+    thread = threading.Thread(target=worker, daemon=True)
+    thread.start()
+    thread.join(timeout=max(0.05, float(timeout)))
+    if thread.is_alive():
+        return f"Tool error: timed out after {timeout:g}s"
+    try:
+        return result.get_nowait()
+    except queue.Empty:
+        return "Tool error: no result"
+
+
+def build_core_tools(tavily_key: str | None = None) -> list[StructuredTool]:
     return [
         StructuredTool.from_function(
             func=calculate,
@@ -108,4 +157,16 @@ def build_core_tools():
             name="local_file_reader",
             description="Read a UTF-8 text file inside the project workspace. Input: relative file path.",
         ),
+        StructuredTool.from_function(
+            func=lambda query: web_search(query, tavily_key=tavily_key),
+            name="web_search",
+            description="Search the live web for current information. Input: a search query.",
+        ),
     ]
+
+
+TOOL_FUNCTIONS = {
+    "calculator": calculate,
+    "local_file_reader": read_local_file,
+    "web_search": web_search,
+}
