@@ -30,15 +30,9 @@ class AppConfig:
         gemini_key = os.getenv("GEMINI_API_KEY") or os.getenv("GOOGLE_API_KEY") or None
         openrouter_key = os.getenv("OPENROUTER_API_KEY") or None
         openai_key = os.getenv("OPENAI_API_KEY") or None
-        if gemini_key or openrouter_key:
-            default_embeddings = "gemini"
-        elif openai_key:
-            default_embeddings = "openai"
-        else:
-            default_embeddings = "local"
-        embedding_provider = os.getenv("EMBEDDING_PROVIDER", default_embeddings).strip().lower()
-        if embedding_provider not in {"openai", "gemini", "local"}:
-            raise ValueError("EMBEDDING_PROVIDER must be 'openai', 'gemini' or 'local'")
+        embedding_provider = os.getenv("EMBEDDING_PROVIDER", "auto").strip().lower() or "auto"
+        if embedding_provider not in {"auto", "openai", "gemini", "local"}:
+            raise ValueError("EMBEDDING_PROVIDER must be 'auto', 'openai', 'gemini' or 'local'")
         if provider == "openai":
             chat_model = os.getenv("OPENAI_MODEL", "gpt-4o-mini")
         elif provider == "openrouter":

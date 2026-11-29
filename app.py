@@ -14,13 +14,15 @@ from langchain_core.tools import StructuredTool
 
 from src.rag_agent_app.agent import build_agent
 from src.rag_agent_app.config import AppConfig
-from src.rag_agent_app.providers import build_chat_model, build_embeddings
-from src.rag_agent_app.rag import DocumentIndex
+from src.rag_agent_app.providers import build_chat_model
+from src.rag_agent_app.rag import REBUILD_HINT, DocumentIndex
 from src.rag_agent_app.tools import web_search
 from src.rag_agent_app import safe_external_text
 from src.rag_agent_app.diagnostics import (
+    StageError,
     friendly_error,
     install_redacting_logs,
+    redact_secrets,
     sanitize_key,
 )
 from src.rag_agent_app.ui.styles import knowledge_studio_css
@@ -82,7 +84,7 @@ if "api_keys" not in st.session_state:
 def resolved_config() -> AppConfig:
     provider = st.session_state.provider
     base = AppConfig.from_env()
-    embedding_provider = "openai" if provider == "openai" else "gemini"
+    embedding_provider = st.session_state.get("embedding_backend", "auto")
     return replace(
         base,
         provider=provider,
@@ -320,6 +322,18 @@ with header_right:
     if st.button("⚙  Settings", use_container_width=True, key="header_settings"):
         settings_dialog()
 
+_runtime_config = resolved_config()
+_runtime_index = st.session_state.get("document_index")
+_runtime_backend = (
+    _runtime_index.spec.backend
+    if _runtime_index is not None and getattr(_runtime_index, "spec", None) is not None
+    else _runtime_config.embedding_provider
+)
+st.caption(
+    f"chat: {_runtime_config.provider}/{_runtime_config.chat_model} | "
+    f"embeddings: {_runtime_backend}"
+)
+
 
 # Shared source panel data (computed before columns so both columns can use it)
 panel_sources = list(st.session_state.sources)
@@ -519,6 +533,7 @@ with chat_col:
             tool_steps: list[dict] = []
             answer = ""
 
+            stage = "chat"
             try:
                 config = resolved_config()
                 if config.provider == "openai":
@@ -528,13 +543,42 @@ with chat_col:
                 else:
                     required_key = config.openrouter_key
                 if not required_key:
-                    raise ValueError("Open Settings and enter an API key to start.")
+                    raise StageError(
+                        "chat",
+                        "Open Settings and enter an API key to start.",
+                        hint="Open Settings and add a key for the selected chat provider.",
+                    )
 
                 index = st.session_state.document_index
                 rag_tool = None
                 if index is not None:
+                    selected_backend = st.session_state.get("embedding_backend", "auto")
+                    if getattr(index, "spec", None) is None:
+                        raise StageError(
+                            "retrieval",
+                            f"Index has no embedding metadata. {REBUILD_HINT}",
+                            hint=REBUILD_HINT,
+                        )
+                    if selected_backend not in {"auto", index.spec.backend}:
+                        raise StageError(
+                            "retrieval",
+                            f"Index uses {index.spec.backend} embeddings, not {selected_backend}. {REBUILD_HINT}",
+                            hint=REBUILD_HINT,
+                        )
+                    stage = "retrieval"
                     retrieval_started = perf_counter()
-                    retrieved = index.retrieve(question, k=int(st.session_state.get("doc_top_k", 5)))
+                    try:
+                        retrieved = index.retrieve(
+                            question, k=int(st.session_state.get("doc_top_k", 5))
+                        )
+                    except Exception as exc:
+                        detail = redact_secrets(str(exc)).strip().splitlines()
+                        raise StageError(
+                            "retrieval",
+                            f"Retrieval failed: {detail[0] if detail else type(exc).__name__}",
+                            hint=REBUILD_HINT,
+                        ) from exc
+                    stage = "chat"
                     st.session_state.sources = [
                         {
                             "source": safe_external_text(chunk.metadata.get("source", "unknown")),
@@ -723,7 +767,14 @@ with chat_col:
                         answer = "The provider returned no response."
 
             except Exception as exc:
-                title, hint, code, auth = error_details(exc)
+                if isinstance(exc, StageError):
+                    title = f"{exc.stage} error: {redact_secrets(str(exc))}"
+                    hint = exc.hint or "Check the settings and retry."
+                    code = exc.stage
+                    auth = False
+                else:
+                    title, hint, code, auth = error_details(exc)
+                    code = f"{stage}: {code}" if code else stage
                 st.session_state.last_error = {
                     "id": str(uuid4()),
                     "title": title,

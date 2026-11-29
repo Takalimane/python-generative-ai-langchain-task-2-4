@@ -10,6 +10,7 @@ def init_app_state() -> None:
     defaults = {
         "messages": [],
         "document_index": None,
+        "embedding_backend": "auto",
         "sources": [],
         "indexed_files": [],
         "pending_prompt": None,

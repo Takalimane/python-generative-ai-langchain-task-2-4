@@ -2,15 +2,15 @@
 
 from __future__ import annotations
 
-import sys
+import json
 from pathlib import Path
-from types import SimpleNamespace
 
 from langchain_core.embeddings import Embeddings
 from langchain_core.language_models.fake_chat_models import FakeListChatModel
 
 from rag_agent_app import agent_cli, rag_cli
 from rag_agent_app.config import AppConfig
+from rag_agent_app.providers import EmbeddingBundle, EmbeddingSpec
 
 
 class FakeEmbeddings(Embeddings):
@@ -19,6 +19,37 @@ class FakeEmbeddings(Embeddings):
 
     def embed_query(self, text):
         return [float(len(text)), 1.0]
+
+
+def _config(embedding_provider: str = "local") -> AppConfig:
+    return AppConfig(
+        provider="gemini",
+        chat_model="gemini-2.0-flash",
+        embedding_provider=embedding_provider,
+        tavily_key=None,
+        gemini_key="AIza" + "1" * 30,
+    )
+
+
+def _bundle(backend: str = "local") -> EmbeddingBundle:
+    return EmbeddingBundle(
+        FakeEmbeddings(),
+        EmbeddingSpec(
+            backend,
+            f"models/{backend}-fake",
+            2,
+        ),
+    )
+
+
+def _patch_rag(monkeypatch, backend: str = "local", config: AppConfig | None = None):
+    monkeypatch.setattr(rag_cli, "_config", lambda args: config or _config(backend))
+    monkeypatch.setattr(rag_cli, "_embeddings", lambda args: _bundle(backend))
+    monkeypatch.setattr(
+        rag_cli,
+        "build_chat_model",
+        lambda cfg: FakeListChatModel(responses=["Aurora studies coastal weather [1]."]),
+    )
 
 
 def test_agent_cli_help_exposes_required_flags(capsys):
@@ -33,24 +64,44 @@ def test_agent_cli_help_exposes_required_flags(capsys):
     assert "key-aware" in output
 
 
-def test_rag_cli_help_exposes_provider_flags(capsys):
+def test_rag_cli_help_exposes_provider_and_embedding_flags(capsys):
     try:
         rag_cli.main(["--help"])
     except SystemExit as exc:
         assert exc.code == 0
     output = capsys.readouterr().out
-    assert "--provider" in output
-    assert "--model" in output
+    for flag in ("--provider", "--model", "--embeddings", "--max-distance"):
+        assert flag in output
+
+
+def test_rag_cli_accepts_common_flags_after_subcommand(monkeypatch, capsys, tmp_path):
+    _patch_rag(monkeypatch)
+    document = tmp_path / "notes.txt"
+    document.write_text("Aurora studies coastal weather.", encoding="utf-8")
+    target = tmp_path / "index"
+
+    code = rag_cli.main(
+        [
+            "index",
+            str(document),
+            "--index-dir",
+            str(target),
+            "--provider",
+            "openrouter",
+            "--model",
+            "openrouter/free",
+            "--embeddings",
+            "local",
+        ]
+    )
+
+    assert code == 0
+    output = capsys.readouterr().out
+    assert output.splitlines()[0] == "chat: gemini/gemini-2.0-flash | embeddings: local"
 
 
 def test_agent_cli_one_shot_with_scripted_model(monkeypatch, capsys):
-    config = AppConfig(
-        provider="gemini",
-        chat_model="gemini-2.0-flash",
-        embedding_provider="gemini",
-        tavily_key=None,
-        gemini_key="AIza" + "1" * 30,
-    )
+    config = _config("gemini")
     model = type(
         "Model",
         (),
@@ -77,13 +128,7 @@ def test_agent_cli_rejects_zero_max_steps(monkeypatch, capsys):
 
 
 def test_agent_cli_uses_friendly_error_for_model_failures(monkeypatch, capsys):
-    config = AppConfig(
-        provider="gemini",
-        chat_model="gemini-2.0-flash",
-        embedding_provider="gemini",
-        tavily_key=None,
-        gemini_key="AIza" + "1" * 30,
-    )
+    config = _config("gemini")
 
     class BrokenModel:
         def invoke(self, messages, stop=None):
@@ -98,13 +143,7 @@ def test_agent_cli_uses_friendly_error_for_model_failures(monkeypatch, capsys):
 
 
 def test_agent_cli_save_writes_redacted_utf8_markdown(monkeypatch, capsys, tmp_path):
-    config = AppConfig(
-        provider="gemini",
-        chat_model="gemini-2.0-flash",
-        embedding_provider="gemini",
-        tavily_key=None,
-        gemini_key="AIza" + "1" * 30,
-    )
+    config = _config("gemini")
     secret = "sk-or-" + "a" * 30
     replies = [
         "Thought: compute\nAction: calculator\nAction Input: 2+2",
@@ -140,42 +179,64 @@ def test_agent_cli_save_writes_redacted_utf8_markdown(monkeypatch, capsys, tmp_p
 
 
 def test_rag_cli_index_and_ask_with_fakes(monkeypatch, capsys, tmp_path):
-    config = AppConfig(
-        provider="gemini",
-        chat_model="gemini-2.0-flash",
-        embedding_provider="gemini",
-        tavily_key=None,
-        gemini_key="AIza" + "1" * 30,
-    )
-    monkeypatch.setattr(rag_cli, "_embeddings", lambda args: (FakeEmbeddings(), config))
-    monkeypatch.setattr(
-        rag_cli,
-        "_chat_model",
-        lambda cfg: FakeListChatModel(responses=["Aurora studies coastal weather [1]."]),
-    )
-
+    _patch_rag(monkeypatch)
     directory = str(tmp_path / "index")
     document = tmp_path / "notes.txt"
     document.write_text("Aurora studies coastal weather and shorebirds.", encoding="utf-8")
 
     assert rag_cli.main(["--index-dir", directory, "index", str(document)]) == 0
     assert "Indexed" in capsys.readouterr().out
+    metadata = json.loads((Path(directory) / "embedding.json").read_text(encoding="utf-8"))
+    assert metadata["backend"] == "local"
+    assert metadata["dimension"] == 2
 
     assert rag_cli.main(["--index-dir", directory, "ask", "What is Aurora?"]) == 0
     output = capsys.readouterr().out
+    assert output.splitlines()[0] == "chat: gemini/gemini-2.0-flash | embeddings: local"
     assert "Aurora studies coastal weather" in output
     assert "Sources: notes.txt, chunk 1" in output
 
 
 def test_rag_cli_missing_index_exits_cleanly(monkeypatch, capsys, tmp_path):
-    config = AppConfig(
-        provider="gemini",
-        chat_model="x",
-        embedding_provider="gemini",
-        tavily_key=None,
-        gemini_key="k",
-    )
-    monkeypatch.setattr(rag_cli, "_embeddings", lambda args: (FakeEmbeddings(), config))
+    _patch_rag(monkeypatch)
     code = rag_cli.main(["--index-dir", str(tmp_path / "missing"), "ask", "q"])
     assert code == 1
-    assert "not found" in capsys.readouterr().err.lower()
+    assert "retrieval error" in capsys.readouterr().err.lower()
+
+
+def test_rag_cli_refuses_backend_mismatch_with_rebuild_hint(monkeypatch, capsys, tmp_path):
+    _patch_rag(monkeypatch)
+    directory = tmp_path / "index"
+    directory.mkdir()
+    (directory / "embedding.json").write_text(
+        json.dumps({"backend": "gemini", "model": "models/gemini", "dimension": 2}),
+        encoding="utf-8",
+    )
+
+    code = rag_cli.main(["--index-dir", str(directory), "ask", "q"])
+
+    captured = capsys.readouterr()
+    assert code == 1
+    assert "retrieval error" in captured.err.lower()
+    assert "rebuild with: rag_cli index" in captured.err
+
+
+def test_rag_cli_rebuild_replaces_stale_index(monkeypatch, capsys, tmp_path):
+    _patch_rag(monkeypatch)
+    directory = tmp_path / "index"
+    directory.mkdir()
+    (directory / "embedding.json").write_text(
+        json.dumps({"backend": "openai", "model": "text-embedding-3-small", "dimension": 1536}),
+        encoding="utf-8",
+    )
+    stale = directory / "stale.txt"
+    stale.write_text("old index", encoding="utf-8")
+    document = tmp_path / "notes.txt"
+    document.write_text("Aurora studies coastal weather.", encoding="utf-8")
+
+    code = rag_cli.main(["--index-dir", str(directory), "index", str(document)])
+
+    assert code == 0
+    assert not stale.exists()
+    metadata = json.loads((directory / "embedding.json").read_text(encoding="utf-8"))
+    assert metadata["backend"] == "local"

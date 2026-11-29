@@ -1,33 +1,97 @@
-import hashlib
-import math
-import re
+from __future__ import annotations
 
-from langchain_core.language_models.chat_models import BaseChatModel
+import sys
+from dataclasses import dataclass, replace
+from typing import Callable
+
 from langchain_core.embeddings import Embeddings
+from langchain_core.language_models.chat_models import BaseChatModel
 
 from .config import AppConfig
-from .diagnostics import ConfigError, sanitize_key
+from .diagnostics import ConfigError, redact_secrets, sanitize_key
 
 
-class LocalHashEmbeddings(Embeddings):
-    dimensions: int = 256
+LOCAL_EMBEDDING_MODEL = "BAAI/bge-small-en-v1.5"
+LOCAL_EMBEDDING_SIZE_GB = 0.067
+EMBEDDING_MODELS = {
+    "gemini": "models/gemini-embedding-001",
+    "openai": "text-embedding-3-small",
+    "local": LOCAL_EMBEDDING_MODEL,
+}
+DEFAULT_DIMENSIONS = {"gemini": 3072, "openai": 1536, "local": 384}
+_LOCAL_NOTICE_SHOWN = False
 
-    def _vector(self, text: str) -> list[float]:
-        digest = hashlib.blake2b(text.encode("utf-8"), digest_size=32).digest()
-        vector = [(value - 127.5) / 127.5 for value in digest] + [0.0] * (
-            self.dimensions - 32
+
+@dataclass(frozen=True)
+class EmbeddingSpec:
+    backend: str
+    model: str
+    dimension: int
+
+    def as_dict(self) -> dict:
+        return {
+            "backend": self.backend,
+            "model": self.model,
+            "dimension": self.dimension,
+        }
+
+    @classmethod
+    def from_dict(cls, data: dict) -> "EmbeddingSpec":
+        return cls(
+            backend=str(data.get("backend", "")).lower(),
+            model=str(data.get("model", "")),
+            dimension=int(data.get("dimension", 0)),
         )
-        for token in re.findall(r"\w+", text.lower()):
-            token_hash = hashlib.blake2b(token.encode("utf-8"), digest_size=4).digest()
-            vector[int.from_bytes(token_hash, "big") % self.dimensions] += 1.0
-        norm = math.sqrt(sum(value * value for value in vector)) or 1.0
-        return [value / norm for value in vector]
+
+
+@dataclass(frozen=True)
+class EmbeddingBundle:
+    embeddings: Embeddings
+    spec: EmbeddingSpec
+
+
+def _print_notice(message: str) -> None:
+    print(message, file=sys.stderr)
+
+
+class FastEmbedEmbeddings(Embeddings):
+    def __init__(
+        self,
+        model_name: str = LOCAL_EMBEDDING_MODEL,
+        notice: Callable[[str], None] | None = None,
+    ) -> None:
+        global _LOCAL_NOTICE_SHOWN
+        try:
+            from fastembed import TextEmbedding
+        except ImportError as exc:
+            raise ConfigError(
+                "Local embeddings require the extra: python -m pip install -e '.[local-embeddings]'"
+            ) from exc
+
+        if not _LOCAL_NOTICE_SHOWN:
+            size_mb = round(LOCAL_EMBEDDING_SIZE_GB * 1024)
+            message = (
+                f"Downloading local embedding model {model_name} (~{size_mb} MB) once; "
+                "it is cached afterwards."
+            )
+            (notice or _print_notice)(message)
+            _LOCAL_NOTICE_SHOWN = True
+
+        self.model_name = model_name
+        self.client = TextEmbedding(model_name=model_name)
+        self.dimension = DEFAULT_DIMENSIONS.get(model_name, 384)
+
+    def _vectors(self, texts: list[str]) -> list[list[float]]:
+        return [
+            [float(value) for value in vector]
+            for vector in self.client.embed(list(texts))
+        ]
 
     def embed_documents(self, texts: list[str]) -> list[list[float]]:
-        return [self._vector(text) for text in texts]
+        return self._vectors(texts)
 
     def embed_query(self, text: str) -> list[float]:
-        return self._vector(text)
+        return self._vectors([text])[0]
 
 
 def build_chat_model(config: AppConfig) -> BaseChatModel:
@@ -72,24 +136,132 @@ def build_chat_model(config: AppConfig) -> BaseChatModel:
     )
 
 
-def build_embeddings(config: AppConfig) -> Embeddings:
-    if config.embedding_provider == "openai":
+def build_embeddings(
+    config: AppConfig,
+    notice: Callable[[str], None] | None = None,
+) -> Embeddings:
+    backend = config.embedding_provider
+    if backend == "auto":
+        backend = "local"
+
+    if backend == "local":
+        return FastEmbedEmbeddings(notice=notice)
+
+    if backend == "openai":
         key = sanitize_key(config.openai_key)
-        if key:
-            from langchain_openai import OpenAIEmbeddings
+        if not key:
+            raise ConfigError("OpenAI API key is required for OpenAI embeddings")
+        from langchain_openai import OpenAIEmbeddings
 
-            return OpenAIEmbeddings(api_key=key)
-        return LocalHashEmbeddings()
+        return OpenAIEmbeddings(api_key=key)
 
-    if config.embedding_provider == "gemini":
+    if backend == "gemini":
         key = sanitize_key(config.gemini_key)
-        if key:
-            from langchain_google_genai import GoogleGenerativeAIEmbeddings
+        if not key:
+            raise ConfigError("Gemini API key is required for Gemini embeddings")
+        from langchain_google_genai import GoogleGenerativeAIEmbeddings
 
-            return GoogleGenerativeAIEmbeddings(
-                model="models/gemini-embedding-001",
-                google_api_key=key,
-            )
-        return LocalHashEmbeddings()
+        return GoogleGenerativeAIEmbeddings(
+            model=EMBEDDING_MODELS["gemini"],
+            google_api_key=key,
+        )
 
-    return LocalHashEmbeddings()
+    raise ConfigError("EMBEDDING_PROVIDER must be 'auto', 'gemini', 'openai' or 'local'")
+
+
+def _embedding_key(config: AppConfig, backend: str) -> str:
+    if backend == "gemini":
+        return sanitize_key(config.gemini_key)
+    if backend == "openai":
+        return sanitize_key(config.openai_key)
+    return ""
+
+
+def _short_reason(exc: Exception) -> str:
+    status = getattr(exc, "status_code", None)
+    if status:
+        return str(status)
+    text = redact_secrets(str(exc)).strip()
+    first = text.splitlines()[0] if text else type(exc).__name__
+    return first[:120]
+
+
+def _is_embedding_unavailable(exc: Exception) -> bool:
+    status = str(getattr(exc, "status_code", "") or "")
+    text = f"{status} {exc}".lower()
+    return (
+        status in {"403", "429"}
+        or "403" in text
+        or "429" in text
+        or "free tier" in text
+        or "permission" in text
+        or "quota" in text
+        or "rate limit" in text
+    )
+
+
+def _local_bundle(
+    config: AppConfig,
+    notice: Callable[[str], None] | None,
+) -> EmbeddingBundle:
+    embeddings = build_embeddings(replace(config, embedding_provider="local"), notice=notice)
+    return EmbeddingBundle(
+        embeddings=embeddings,
+        spec=EmbeddingSpec("local", LOCAL_EMBEDDING_MODEL, DEFAULT_DIMENSIONS["local"]),
+    )
+
+
+def probe_embeddings(embeddings: Embeddings) -> int:
+    vector = embeddings.embed_query("embedding probe")
+    if not vector:
+        raise ConfigError("embedding probe returned an empty vector")
+    return len(vector)
+
+
+def resolve_embeddings(
+    config: AppConfig,
+    requested: str | None = None,
+    notice: Callable[[str], None] | None = None,
+) -> EmbeddingBundle:
+    raw_choice = requested if requested is not None else config.embedding_provider
+    choice = str(raw_choice or "auto").strip().lower()
+    if choice not in {"auto", "gemini", "openai", "local"}:
+        raise ConfigError("Embeddings must be 'auto', 'gemini', 'openai' or 'local'")
+
+    auto = choice == "auto"
+    if auto:
+        if _embedding_key(config, "gemini"):
+            choice = "gemini"
+        elif _embedding_key(config, "openai"):
+            choice = "openai"
+        else:
+            choice = "local"
+
+    if choice == "local":
+        return _local_bundle(config, notice)
+
+    label = "OpenAI" if choice == "openai" else "Gemini"
+    if not _embedding_key(config, choice):
+        if auto:
+            (notice or _print_notice)("No embedding key configured; using local embeddings.")
+            return _local_bundle(config, notice)
+        raise ConfigError(f"{label} API key is required for embeddings")
+
+    embeddings = build_embeddings(replace(config, embedding_provider=choice), notice=notice)
+    try:
+        dimension = probe_embeddings(embeddings)
+    except Exception as exc:
+        if not _is_embedding_unavailable(exc):
+            raise ConfigError(
+                f"{label} embedding probe failed: {_short_reason(exc)}"
+            ) from exc
+        (notice or _print_notice)(
+            f"{label} embeddings unavailable ({_short_reason(exc)}); "
+            "using local embeddings."
+        )
+        return _local_bundle(config, notice)
+
+    return EmbeddingBundle(
+        embeddings=embeddings,
+        spec=EmbeddingSpec(choice, EMBEDDING_MODELS[choice], dimension),
+    )

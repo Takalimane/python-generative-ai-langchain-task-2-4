@@ -14,6 +14,13 @@ class ConfigError(ValueError):
     pass
 
 
+class StageError(RuntimeError):
+    def __init__(self, stage: str, message: str, hint: str = "") -> None:
+        super().__init__(message)
+        self.stage = stage
+        self.hint = hint
+
+
 def sanitize_key(raw: str | None) -> str:
     if raw is None:
         return ""

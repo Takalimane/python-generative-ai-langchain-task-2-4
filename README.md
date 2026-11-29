@@ -19,7 +19,7 @@ Combined internship submission for **Tasks 2, 3 and 4**. All providers used are 
 ```powershell
 py -3 -m venv .venv
 .\.venv\Scripts\Activate.ps1
-python -m pip install -e ".[test]"
+python -m pip install -e ".[test,local-embeddings]"
 Copy-Item .env.example .env
 python -m pytest
 python scripts/scan_secrets.py
@@ -33,13 +33,13 @@ python scripts/preflight_all.py --web
 
 ### Gemini (recommended, no billing)
 
-Create a key in Google AI Studio. Used for both chat and embeddings; the code passes it explicitly as `google_api_key` because the library reads `GOOGLE_API_KEY` while this project uses `GEMINI_API_KEY`.
+Create a key in Google AI Studio. Used for chat; the code passes it explicitly as `google_api_key` because the library reads `GOOGLE_API_KEY` while this project uses `GEMINI_API_KEY`. Gemini embeddings are probed first; free-tier `403`/quota errors fall back to local embeddings.
 
 ```dotenv
 AI_PROVIDER=gemini
 GEMINI_API_KEY=your_key
 GEMINI_MODEL=gemini-2.0-flash
-EMBEDDING_PROVIDER=gemini
+EMBEDDING_PROVIDER=auto
 ```
 
 ### OpenRouter (free models)
@@ -49,14 +49,14 @@ AI_PROVIDER=openrouter
 OPENROUTER_API_KEY=your_key
 OPENROUTER_MODEL=openrouter/free
 GEMINI_API_KEY=your_gemini_key
-EMBEDDING_PROVIDER=gemini
+EMBEDDING_PROVIDER=auto
 ```
 
 ### Web search
 
 `ddgs` is keyless and is the default web backend. Add `TAVILY_API_KEY` to use `langchain-tavily` instead.
 
-Embeddings use Gemini/OpenAI when a key is available and otherwise fall back to deterministic local hashes (`EMBEDDING_PROVIDER=local`), so indexing works offline without credentials.
+Embeddings default to `auto`: Gemini/OpenAI are probed when a key is available and fall back to `local` on free-tier `403`, quota, or rate-limit errors. `local` uses `fastembed` with `BAAI/bge-small-en-v1.5` (about 69 MB, cached after first download); no fake or deterministic hash embeddings are used. Set `EMBEDDING_PROVIDER=local|gemini|openai` to force one backend.
 
 ### Paid (optional)
 
@@ -72,7 +72,7 @@ python -m rag_agent_app.rag_cli ask "What is the purpose of the Aurora project?"
 python -m rag_agent_app.rag_cli chat
 ```
 
-Global options go before the subcommand: `--chunk-size`, `--chunk-overlap`, `--batch-size`, `--top-k`, `--index-dir`, `--max-distance`. The FAISS index persists in `data/index/`.
+Options work before or after the subcommand: `--chunk-size`, `--chunk-overlap`, `--batch-size`, `--top-k`, `--index-dir`, `--max-distance`, `--provider`, `--model`, and `--embeddings auto|local|gemini|openai`. The first output line shows `chat: <provider>/<model> | embeddings: <backend>`. The FAISS index persists in `data/index/` with `embedding.json` metadata; asking with a different backend refuses until `rag_cli index ...` rebuilds it.
 
 **Why FAISS?** It is explicitly permitted by the task, runs locally, has no hosted service or extra key, and is already a pinned dependency. For Chroma, replace `FAISS.from_embeddings`/`FAISS.load_local` in `rag.py` with `Chroma.from_embeddings`/`Chroma.load_local`; the splitter, prompt, and citation logic are unchanged.
 

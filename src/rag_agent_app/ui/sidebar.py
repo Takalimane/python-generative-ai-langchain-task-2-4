@@ -10,8 +10,8 @@ from pathlib import Path
 import streamlit as st
 
 from ..config import AppConfig
-from ..diagnostics import describe_env, preflight_openrouter, sanitize_key
-from ..providers import build_embeddings
+from ..diagnostics import StageError, describe_env, preflight_openrouter, sanitize_key
+from ..providers import resolve_embeddings
 from ..rag import DocumentIndex
 from .state import conversation_groups, new_conversation
 
@@ -78,6 +78,22 @@ def settings_dialog() -> None:
         key="settings_model",
     )
 
+    st.markdown('<div class="ks-settings-section"><strong>Embeddings</strong>', unsafe_allow_html=True)
+    embedding_backend = st.selectbox(
+        "Embedding backend",
+        options=["auto", "local", "gemini", "openai"],
+        index=["auto", "local", "gemini", "openai"].index(
+            st.session_state.get("embedding_backend", "auto")
+        ),
+        format_func=lambda value: {
+            "auto": "Auto (local unless a keyed backend works)",
+            "local": "Local (fastembed, no API key)",
+            "gemini": "Gemini",
+            "openai": "OpenAI",
+        }[value],
+        key="settings_embedding_backend",
+    )
+
     key = st.text_input(
         "API key",
         type="password",
@@ -96,6 +112,7 @@ def settings_dialog() -> None:
                     raise ValueError("Invalid API key")
                 st.session_state.provider = provider
                 st.session_state.settings_model = model_value
+                st.session_state.embedding_backend = embedding_backend
                 if sanitized:
                     st.session_state.api_keys[provider] = sanitized
                     st.session_state.key_status = "set"
@@ -356,20 +373,18 @@ def render_sidebar() -> bool:
                 config = AppConfig(
                     provider=provider,
                     chat_model=base.chat_model,
-                    embedding_provider="openai" if provider == "openai" else "gemini",
+                    embedding_provider=st.session_state.get("embedding_backend", "auto"),
                     tavily_key=st.session_state.api_keys["tavily"] or None,
                     openrouter_key=st.session_state.api_keys["openrouter"],
                     openai_key=st.session_state.api_keys["openai"],
                     gemini_key=st.session_state.api_keys["gemini"],
                 )
-                required_key = config.openai_key if config.embedding_provider == "openai" else config.gemini_key
-                if not required_key:
-                    raise ValueError("Add an API key in Settings before indexing")
-
+                bundle = resolve_embeddings(config, notice=st.warning)
                 index = DocumentIndex(
-                    build_embeddings(config),
+                    bundle.embeddings,
                     chunk_size=int(st.session_state.get("doc_chunk_size", 1000)),
                     chunk_overlap=int(st.session_state.get("doc_overlap", 150)),
+                    spec=bundle.spec,
                 )
                 selected = [document for document in st.session_state.documents if document["include"]]
                 saved_paths = []
@@ -396,12 +411,18 @@ def render_sidebar() -> bool:
                 st.session_state.document_index = index
                 st.session_state.indexed_files = [document["name"] for document in selected]
                 progress.progress(1.0, text="Index complete")
-                st.toast(f"{count} chunks indexed")
+                st.toast(
+                    f"{count} chunks indexed with {bundle.spec.backend} embeddings"
+                )
             except Exception as exc:
                 for document in st.session_state.documents:
                     if document["state"] == "Indexing":
                         document["state"] = "Failed"
-                st.error(str(exc))
+                if isinstance(exc, StageError):
+                    hint = f" Hint: {exc.hint}" if exc.hint else ""
+                    st.error(f"{exc.stage} error: {exc}.{hint}")
+                else:
+                    st.error(f"index error: {exc}")
 
         if st.session_state.documents:
             clear_col, _ = st.columns([1, 1])

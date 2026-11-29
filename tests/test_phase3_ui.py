@@ -4,6 +4,7 @@ from pathlib import Path
 
 from streamlit.testing.v1 import AppTest
 
+from rag_agent_app.providers import EmbeddingSpec
 from rag_agent_app.ui.chat import (
     redact_text,
     rendered_answer,
@@ -38,6 +39,8 @@ class _RetrievedChunk:
 
 
 class _FakeIndex:
+    spec = EmbeddingSpec("local", "BAAI/bge-small-en-v1.5", 384)
+
     def retrieve(self, question: str, k: int = 5):
         assert question
         assert k == 5

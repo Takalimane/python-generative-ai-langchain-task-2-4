@@ -70,8 +70,6 @@ def _config(args: argparse.Namespace) -> AppConfig:
         config = replace(config, provider=args.provider)
     if args.model:
         config = replace(config, chat_model=args.model)
-    if args.provider == "gemini" or (not args.provider and config.provider == "gemini"):
-        config = replace(config, embedding_provider="gemini")
     return config
 
 
