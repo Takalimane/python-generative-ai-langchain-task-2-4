@@ -126,7 +126,9 @@ Screenshots: [`docs/screenshots/`](docs/screenshots/) contains 11 distinct offli
 
 ### Real-run evidence
 
-`docs/real_run_agent.md` and `docs/real_run_rag.md` are **to be generated** after the OpenRouter daily reset; they are not committed yet.
+[`docs/real_run_agent.md`](docs/real_run_agent.md) and [`docs/real_run_rag.md`](docs/real_run_rag.md) are real redacted runs on `openrouter/free` with local embeddings. The agent run uses web search on `python.org`, the calculator, and the local file reader; the RAG run shows a cited answer and a refusal. Adding credits is **NOT required**.
+
+Regenerate with:
 
 ```powershell
 python -m rag_agent_app.agent_cli --ask "Search the latest stable Python version, compute how many days since 3.12 was released, then read workspace/notes.txt and summarise it." --save docs/real_run_agent.md --no-color

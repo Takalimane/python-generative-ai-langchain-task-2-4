@@ -90,14 +90,24 @@ def test_required_local_artifacts_are_ignored():
     assert {".agents/", ".claude/", ".venv/", "data/", ".env", "checkpoint.md"} <= entries
 
 
-def test_real_run_docs_are_only_listed_as_to_be_generated():
-    readme = (ROOT / "README.md").read_text(encoding="utf-8").lower()
-    assert "docs/real_run_agent.md" in readme
-    assert "docs/real_run_rag.md" in readme
-    assert "to be generated" in readme
-    assert "adding credits is **not required**".lower() in readme
-    assert not (ROOT / "docs" / "real_run_agent.md").exists()
-    assert not (ROOT / "docs" / "real_run_rag.md").exists()
+def test_real_run_docs_are_valid():
+    readme = (ROOT / "README.md").read_text(encoding="utf-8")
+    readme_lower = readme.lower()
+    assert "docs/real_run_agent.md" in readme_lower
+    assert "docs/real_run_rag.md" in readme_lower
+    assert "to be generated" not in readme_lower
+
+    forbidden = ("user_id", "user_3", "sk-or-", "tvly-", "AIza", "Bearer")
+    for name, required in (
+        ("real_run_agent.md", "Final Answer"),
+        ("real_run_rag.md", "sample.pdf"),
+    ):
+        path = ROOT / "docs" / name
+        assert path.exists()
+        text = path.read_text(encoding="utf-8")
+        for token in forbidden:
+            assert token not in text
+        assert required in text
 
 
 def test_agent_transcript_is_labeled_as_offline_fake_demo():
