@@ -1,6 +1,17 @@
 # LangChain RAG, Tool Agent & Streamlit Studio
 
-Combined internship submission for **Tasks 2, 3 and 4**. All providers used are free-tier or keyless where possible; no API key is ever printed, logged, or committed.
+Knowledge Studio is a local LangChain app for grounded document Q&A, tool-using agent workflows, and a Streamlit chat UI.
+It covers three internship tasks: Task 2 RAG over custom documents, Task 3 a console ReAct/tool agent, and Task 4 a Streamlit interface.
+The default setup uses free providers only: OpenRouter chat (`openrouter/free`) plus local embeddings (`fastembed`); Gemini/OpenAI/Tavily are optional.
+
+![Knowledge Studio onboarding (light)](docs/screenshots/01-onboarding-1440-light.png)
+![Knowledge Studio chat answer with citations (light)](docs/screenshots/02-chat-answer-citations-1440-light.png)
+![Knowledge Studio chat answer with citations (dark)](docs/screenshots/02-chat-answer-citations-1440-dark.png)
+![Knowledge Studio tool timeline](docs/screenshots/03-tool-timeline-1440-light.png)
+
+Task 1 repo: https://github.com/Takalimane/python-generative-ai-langchain-internship-task-1
+
+Combined internship submission for **Tasks 2, 3 and 4**. No API key is ever printed, logged, or committed.
 
 ## Requirements → files → tests
 
@@ -15,6 +26,8 @@ Combined internship submission for **Tasks 2, 3 and 4**. All providers used are 
 | Deliverable: interactive local browser app with real-time streaming (`st.write_stream`) | `app.py` (`stream_answer`, `stream_agent`), `docs/screenshots/01-*.png` … `08-*.png` | `tests/test_phase3_ui.py::test_apptest_streaming_answer`, `tests/test_screenshots.py`, offline Playwright run |
 
 ## Quick start
+
+Tested on: Windows, Python 3.13, install `pip install -e ".[test,local-embeddings]"`.
 
 ```powershell
 py -3 -m venv .venv
@@ -31,34 +44,35 @@ python scripts/preflight_all.py --web
 
 ## Free provider setup
 
-### Gemini (recommended, no billing)
+### OpenRouter chat + local embeddings (primary, free)
 
-Create a key in Google AI Studio. Used for chat; the code passes it explicitly as `google_api_key` because the library reads `GOOGLE_API_KEY` while this project uses `GEMINI_API_KEY`. Gemini embeddings are probed first; free-tier `403`/quota errors fall back to local embeddings.
-
-```dotenv
-AI_PROVIDER=gemini
-GEMINI_API_KEY=your_key
-GEMINI_MODEL=gemini-2.0-flash
-EMBEDDING_PROVIDER=auto
-```
-
-### OpenRouter (free models)
+This is the default free path: OpenRouter chat with `openrouter/free` and local `fastembed` embeddings. Minimal `.env`:
 
 ```dotenv
 AI_PROVIDER=openrouter
-OPENROUTER_API_KEY=your_key
+OPENROUTER_API_KEY=PASTE_KEY_HERE
 OPENROUTER_MODEL=openrouter/free
-GEMINI_API_KEY=your_gemini_key
-EMBEDDING_PROVIDER=auto
+EMBEDDING_PROVIDER=local
 ```
 
-OpenRouter free models allow **50 requests/day without credits**. When the daily limit is hit, the app prints only the stage, provider/model, status `429`, and a one-line reset hint from `X-RateLimit-Reset`; it does not retry or print provider error bodies. To lower usage: use local embeddings, prefer Gemini for chat, keep ReAct at 6 steps or fewer (`--max-steps 3`), avoid repeated chat turns, and rely on the Settings **Test connection** free `GET /api/v1/key` check (no completion). Adding credits is **NOT required**; wait for reset or use another provider.
+OpenRouter free models allow **50 requests/day without credits**. When the daily limit is hit, the app prints only the stage, provider/model, status `429`, and a one-line reset hint from `X-RateLimit-Reset`; it does not retry or print provider error bodies. To lower usage: use local embeddings, keep ReAct at 6 steps or fewer (`--max-steps 3`), avoid repeated chat turns, and rely on the Settings **Test connection** free `GET /api/v1/key` check (no completion). Adding credits is **NOT required**; wait for reset or use another provider.
+
+### Gemini (optional)
+
+Gemini can be used as an optional chat/embedding provider. Create a key in Google AI Studio; the code passes it explicitly as `google_api_key` because the library reads `GOOGLE_API_KEY` while this project uses `GEMINI_API_KEY`. Gemini free tier may be unavailable per project; if Gemini embeddings are unavailable, embeddings fall back to local automatically.
+
+```dotenv
+AI_PROVIDER=gemini
+GEMINI_API_KEY=PASTE_KEY_HERE
+GEMINI_MODEL=gemini-2.5-flash
+EMBEDDING_PROVIDER=auto
+```
 
 ### Web search
 
 `ddgs` is keyless and is the default web backend. Add `TAVILY_API_KEY` to use `langchain-tavily` instead.
 
-Embeddings default to `auto`: Gemini/OpenAI are probed when a key is available and fall back to `local` on free-tier `403`, quota, or rate-limit errors. `local` uses `fastembed` with `BAAI/bge-small-en-v1.5` (about 69 MB, cached after first download); no fake or deterministic hash embeddings are used. Set `EMBEDDING_PROVIDER=local|gemini|openai` to force one backend.
+Embeddings default to `auto`: keyed Gemini/OpenAI embeddings are probed when configured and fall back to `local` on free-tier `403`, quota, or rate-limit errors. `local` uses `fastembed` with `BAAI/bge-small-en-v1.5` (about 69 MB, cached after first download); no fake or deterministic hash embeddings are used. Set `EMBEDDING_PROVIDER=local|gemini|openai` to force one backend.
 
 ### Paid (optional)
 
@@ -90,7 +104,7 @@ If the retrieved passages do not contain the answer, the pipeline replies exactl
 python -m rag_agent_app.agent_cli
 python -m rag_agent_app.agent_cli --ask "Search the latest stable Python version, compute how many days since 3.12 was released, then read workspace/notes.txt and summarise it."
 python -m rag_agent_app.agent_cli --ask "what is 15*2" --save agent-runs/run.md --no-color
-python -m rag_agent_app.agent_cli --mode tools --model gemini-2.0-flash --max-steps 8 --no-color
+python -m rag_agent_app.agent_cli --mode tools --model gpt-4o-mini --max-steps 8 --no-color
 python scripts/run_agent.py --ask "what is 15*2"
 ```
 
@@ -98,7 +112,7 @@ Default mode is a self-contained text ReAct loop (no LangChain Hub/network promp
 
 Use `--save PATH` instead of `Tee-Object`: it writes a UTF-8 Markdown report containing the timestamp, provider/model, question, every Thought/Action/Action Input/Observation line, and the Final Answer. API keys and `user_id` fields are redacted before writing.
 
-A real, redacted, fully offline transcript is saved at [`docs/agent_transcript.md`](docs/agent_transcript.md).
+An offline demo transcript produced with a scripted fake model (no provider calls) is saved at [`docs/agent_transcript.md`](docs/agent_transcript.md). Real-run evidence is kept in `docs/real_run_*.md` only.
 
 ### Task 4 — Streamlit UI
 
@@ -124,7 +138,7 @@ python -m rag_agent_app.rag_cli ask "What is the purpose of the Aurora project?"
 
 | Symptom | Cause and fix |
 | --- | --- |
-| **401 Missing Authentication header** | Earlier code passed `api_key=` to `ChatOpenAI`; in LangChain 0.3 the effective field is `openai_api_key`. Fixed in `providers.py` together with `HTTP-Referer`/`X-Title` headers. Run `python scripts/smoke_openrouter.py` — it prints only `describe_key` flags, never the key. Check for quotes, `Bearer` prefix, internal whitespace, or a key from the wrong provider. |
+| **401 Authentication rejected** | Verified causes: invalid/placeholder/revoked key, stale shell variable overriding `.env`, or a proxy rewriting requests. Check with `python scripts/smoke_openrouter.py` (prints only `describe_key` flags, never the key). Confirm quotes, `Bearer` prefix, internal whitespace, and that the key matches the selected provider. |
 | **402** | Free model/account needs credits. Choose another model or switch to Gemini. |
 | **404** | Wrong model id or endpoint. Check `OPENROUTER_MODEL`/`GEMINI_MODEL`. |
 | **429** | Free-tier quota/rate limit. Generic 429s back off for embeddings; chat calls wait and retry manually. If the hint says `OpenRouter free daily limit reached`, the app stops immediately (no retry/loop) and shows the local reset time from `X-RateLimit-Reset`. Wait for reset or use another provider; credits are not required. |
